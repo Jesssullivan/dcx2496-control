@@ -3004,3 +3004,43 @@ fn pa_leg_replay_refuses_dump0_101_when_its_carrier_bit_is_set() {
     assert!(receipt.device_moves().is_empty());
     assert_eq!(rollback.state(), crate::ApplyTransactionState::Faulted);
 }
+
+#[test]
+fn captured_filter_curves_combine_only_enabled_bands_and_keep_invalid_banks_unknown() {
+    let mut builder = Builder::new();
+    for (output, kind) in [(1, 0), (2, 2)] {
+        let channel = output_channel(output);
+        builder
+            .set(channel, EQ_ENABLED_PARAMETER, 1)
+            .set(channel, EQ_COUNT_PARAMETER, 2);
+        builder.set(channel, band_parameter(1, BandField::Gain), 210);
+        builder.set(channel, band_parameter(2, BandField::Kind), kind);
+        builder.set(channel, band_parameter(2, BandField::Gain), 90);
+        builder.set(channel, band_parameter(3, BandField::Gain), 300);
+    }
+    let invalid = output_channel(6);
+    builder.set(invalid, band_parameter(1, BandField::Kind), 3);
+    let snapshot = builder.snapshot();
+    let inspection = inspect_outputs(&snapshot).unwrap();
+    assert_eq!(inspection.state.snapshot_digest, snapshot.digest());
+    let low = inspection.peq_db[0].as_ref().unwrap();
+    let high = inspection.peq_db[1].as_ref().unwrap();
+    assert!((inspection.frequency_hz[160] - 640.0).abs() < f64::EPSILON);
+    for curve in [low, high] {
+        assert!((curve[160] - 3.0).abs() < 0.001);
+    }
+    assert!(low[0] < -5.9 && high[0].abs() < 0.1);
+    assert!(high[320] < -5.9 && low[320].abs() < 0.1);
+    assert!(
+        inspection.peq_db[3]
+            .as_ref()
+            .unwrap()
+            .iter()
+            .all(|db| db.abs() < f64::EPSILON)
+    );
+    assert!(inspection.peq_db[5].is_none());
+    assert_eq!(
+        inspection.state.outputs[5].fields["peq"]["out_of_domain"],
+        true
+    );
+}

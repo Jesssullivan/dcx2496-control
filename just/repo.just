@@ -184,13 +184,20 @@ apple-project-generate:
 
 # Build the helper, embedded AUv3, and embedded dcxctl without signing or install.
 apple-bundle-check: apple-project-generate
-    # Resolve the compiler from Xcode itself: inside a Nix shell, xcrun can return a wrapped Nix clang.
-    xcode_developer_dir="$(unset DEVELOPER_DIR; /usr/bin/xcode-select -p)"; \
-      xcode_toolchain="$xcode_developer_dir/Toolchains/XcodeDefault.xctoolchain/usr/bin"; \
-      dcx_cargo_bin="$(command -v cargo)"; \
-      dcx_rustc_bin="$(command -v rustc)"; \
-      DEVELOPER_DIR="$xcode_developer_dir" "$xcode_developer_dir/usr/bin/xcodebuild" -project apple/DCXLogic.xcodeproj -scheme DCXLogicHelper -configuration Debug -derivedDataPath apple/.derived -jobs 1 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CC="$xcode_toolchain/clang" CPLUSPLUS="$xcode_toolchain/clang++" LD="$xcode_toolchain/clang" LDPLUSPLUS="$xcode_toolchain/clang++" DCX_CARGO_BIN="$dcx_cargo_bin" DCX_RUSTC_BIN="$dcx_rustc_bin" build
-    /usr/bin/python3 -I -B scripts/check_apple_bundle_links.py apple/.derived/Build/Products/Debug/DCXLogicHelper.app
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # Archive as for placement. Xcode adds local PackageFrameworks search paths to a development build.
+    export DEVELOPER_DIR="$(unset DEVELOPER_DIR; /usr/bin/xcode-select -p)"
+    tc="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin"
+    archive=apple/.derived/DCXLogicHelper.xcarchive
+    "$DEVELOPER_DIR/usr/bin/xcodebuild" -project apple/DCXLogic.xcodeproj -scheme DCXLogicHelper \
+      -configuration Release -destination 'generic/platform=macOS' -derivedDataPath apple/.derived \
+      -archivePath "$archive" -jobs 1 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO \
+      CC="$tc/clang" CPLUSPLUS="$tc/clang++" LD="$tc/clang" LDPLUSPLUS="$tc/clang++" \
+      DCX_CARGO_BIN="$(command -v cargo)" DCX_RUSTC_BIN="$(command -v rustc)" archive
+    app="$archive/Products/Applications/DCXLogicHelper.app"
+    cmp apple/DCXControlAU/channel-capabilities.json "$app/Contents/PlugIns/DCXControlAU.appex/Contents/Resources/channel-capabilities.json"
+    /usr/bin/python3 -I -B scripts/check_apple_bundle_links.py "$app"
 
 # Build and verify one arm64 ad-hoc test carrier for helper-absent AU discovery/auval.
 # Its qualification-only entitlements deliberately omit the team-bound App Group

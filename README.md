@@ -262,6 +262,13 @@ The output lists crossover links with the evidence for each direction.
 A capability describes the protocol layout. Use a captured snapshot to
 inspect the current state and review a plan before changing it.
 
+In the AU, **Inspect channel EQ** takes one snapshot. Switch outputs within
+the view to inspect the same capture. The curve sums enabled bell and shelf
+filters. A bypassed bank shows a flat line. Invalid bank codes suppress the
+curve on that output. Crossover, delay and limiter settings appear below it.
+Agents can read the same snapshot projection with
+`dcxctl write show --eq-curves --snapshot snapshot.json`.
+
 ### Output profile chains
 
 `dcxctl profile plan` takes a Legalab `DcxOutputProfileV1`

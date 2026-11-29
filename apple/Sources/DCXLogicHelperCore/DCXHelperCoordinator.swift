@@ -1195,7 +1195,18 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
             } else {
                 bank = nil
             }
-            body = .snapshotCapture(.init(snapshot: snapshot, receipt: receipt, o4EQ: bank))
+            var outputInspection: OutputInspection?
+            if value.includeOutputInspection == true {
+                let (url, _) = try snapshotStore.load(digest: snapshot.digest, expectedDevice: value.target.expectedDeviceAddress)
+                let child = try runner.run(.init(operation: .snapshotCapture,
+                    executableURL: try runner.resolveExecutable(for: configuration),
+                    arguments: ["write", "show", "--eq-curves", "--snapshot", url.path]),
+                    timeoutSeconds: Self.auditionProjectionTimeoutSeconds, mutationLock: nil)
+                guard child.terminationStatus == 0 else { throw ChildResponseError.bindingMismatch }
+                outputInspection = try decoder.decode(OutputInspection.self, from: child.stdout)
+                try outputInspection?.validate(for: snapshot.digest)
+            }
+            body = .snapshotCapture(.init(snapshot: snapshot, receipt: receipt, o4EQ: bank, outputInspection: outputInspection))
         case let .diffPreview(value):
             let output = try decoder.decode(DiffCommandOutput.self, from: result.stdout)
             guard output.baselineSnapshotDigest == value.baseline.digest,

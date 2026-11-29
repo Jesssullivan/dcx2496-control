@@ -131,6 +131,9 @@ impl WritePolicyArgs {
 enum WriteCommand {
     /// Decode every reviewed typed field of a saved snapshot (read-only).
     Show {
+        /// Include the estimated PEQ curve for each captured output.
+        #[arg(long)]
+        eq_curves: bool,
         /// Complete raw `SnapshotV1` produced by `control snapshot`.
         #[arg(long)]
         snapshot: PathBuf,
@@ -707,7 +710,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 fn write(command: WriteCommand) -> Result<(), Box<dyn Error>> {
     match command {
-        WriteCommand::Show { snapshot } => write_cli::show(&snapshot),
+        WriteCommand::Show {
+            snapshot,
+            eq_curves,
+        } => write_cli::show(&snapshot, eq_curves),
         WriteCommand::Plan {
             snapshot,
             plan,

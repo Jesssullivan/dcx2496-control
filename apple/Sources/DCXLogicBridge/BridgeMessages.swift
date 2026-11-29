@@ -34,9 +34,11 @@ public struct IdentitySearchRequest: Codable, Equatable, Sendable {
 public struct SnapshotCaptureRequest: Codable, Equatable, Sendable {
     public let target: DCXTargetReference
     public let includeO4EQ: Bool?
-    public init(target: DCXTargetReference, includeO4EQ: Bool? = nil) {
+    public let includeOutputInspection: Bool?
+    public init(target: DCXTargetReference, includeO4EQ: Bool? = nil, includeOutputInspection: Bool? = nil) {
         self.target = target
         self.includeO4EQ = includeO4EQ
+        self.includeOutputInspection = includeOutputInspection
     }
 }
 
@@ -409,8 +411,10 @@ public struct SnapshotCaptureResponse: Codable, Equatable, Sendable {
     public let snapshot: SnapshotV1
     public let receipt: CommandReceiptV1
     public let o4EQ: O4EqualizerBank?
-    public init(snapshot: SnapshotV1, receipt: CommandReceiptV1, o4EQ: O4EqualizerBank? = nil) {
+    public let outputInspection: OutputInspection?
+    public init(snapshot: SnapshotV1, receipt: CommandReceiptV1, o4EQ: O4EqualizerBank? = nil, outputInspection: OutputInspection? = nil) {
         self.o4EQ = o4EQ
+        self.outputInspection = outputInspection
         self.snapshot = snapshot
         self.receipt = receipt
     }
@@ -701,8 +705,10 @@ public struct BridgeResponse: Codable, Equatable, Sendable {
             }
         case let (.snapshotCapture(sent), .snapshotCapture(received)):
             guard received.snapshot.target == sent.target,
-                  (received.o4EQ != nil) == (sent.includeO4EQ == true) else { throw BridgeMessageError.invalidResponse }
+                  (received.o4EQ != nil) == (sent.includeO4EQ == true),
+                  (received.outputInspection != nil) == (sent.includeOutputInspection == true) else { throw BridgeMessageError.invalidResponse }
             try received.o4EQ?.validate(for: received.snapshot.digest)
+            try received.outputInspection?.validate(for: received.snapshot.digest)
         case let (.diffPreview(sent), .diffPreview(received)):
             guard received.diff.baselineSnapshotDigest == sent.baseline.digest,
                   (try? received.diff.validate(against: sent.desired)) != nil else {

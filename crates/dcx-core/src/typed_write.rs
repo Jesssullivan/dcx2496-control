@@ -1922,6 +1922,13 @@ pub struct TypedStateV1 {
 ///
 /// Rejects only an internal address-table inconsistency.
 pub fn decode_typed_state(snapshot: &SnapshotV1) -> Result<TypedStateV1, TypedWriteError> {
+    decode_state_with(snapshot, |_| {})
+}
+
+fn decode_state_with(
+    snapshot: &SnapshotV1,
+    mut inspect: impl FnMut(&crate::peq_bank::PeqBankStateV1),
+) -> Result<TypedStateV1, TypedWriteError> {
     let entry = |address: ReviewedAddress| {
         let code = snapshot.read_reviewed(address);
         if address.field.admits(code) {
@@ -1949,6 +1956,7 @@ pub fn decode_typed_state(snapshot: &SnapshotV1) -> Result<TypedStateV1, TypedWr
         }
         match decode_peq_bank(snapshot, output) {
             Ok(bank) => {
+                inspect(&bank);
                 fields.insert("peq".to_owned(), serde_json::to_value(&bank.bands)?);
             }
             Err(PeqBankError::OutOfDomain { label, value, .. }) => {
@@ -1976,6 +1984,61 @@ pub fn decode_typed_state(snapshot: &SnapshotV1) -> Result<TypedStateV1, TypedWr
         snapshot_digest: snapshot.digest().to_owned(),
         outputs,
         inputs,
+    })
+}
+
+/// Prediction on the DCX logarithmic frequency grid. An unavailable bank
+/// has no samples and retains its raw error in the typed state.
+#[derive(Debug, Serialize)]
+pub struct OutputInspection {
+    pub schema: &'static str,
+    pub state: TypedStateV1,
+    pub frequency_hz: Vec<f64>,
+    pub peq_db: Vec<Option<Vec<f64>>>,
+}
+
+/// Evaluate the enabled PEQ sections. This analog magnitude approximation
+/// excludes crossover, limiter, gain, room and transducer response.
+///
+/// # Errors
+///
+/// Rejects inconsistent layout data under the same rules as `write show`.
+pub fn inspect_outputs(snapshot: &SnapshotV1) -> Result<OutputInspection, TypedWriteError> {
+    let frequency_hz: Vec<_> = (0..=crate::layout::MAX_FREQUENCY_CODE)
+        .map(frequency_hz)
+        .collect();
+    let mut peq_db = vec![None; usize::from(OUTPUT_COUNT)];
+    let state = decode_state_with(snapshot, |bank| {
+        let mut response = vec![0.0; frequency_hz.len()];
+        for band in bank.bands.iter().filter(|b| bank.eq_enabled && b.active) {
+            let amplitude = 10.0_f64.powf(band.gain_db / 20.0);
+            for (db, hz) in response.iter_mut().zip(&frequency_hz) {
+                let ratio = hz / band.frequency_hz;
+                let magnitude_squared = if band.codes.kind_code == 1 {
+                    let detune = (band.q * (ratio - ratio.recip())).powi(2);
+                    (detune + amplitude) / (detune + amplitude.recip())
+                } else {
+                    let shelf = if band.codes.kind_code == 0 {
+                        ratio
+                    } else {
+                        ratio.recip()
+                    };
+                    let corner = shelf.powi(if band.codes.slope_code == 0 { 2 } else { 4 });
+                    (amplitude + corner) / (amplitude.recip() + corner)
+                };
+                *db += 10.0 * magnitude_squared.log10();
+            }
+        }
+        for db in &mut response {
+            *db = round3(*db);
+        }
+        peq_db[usize::from(bank.target_output - 1)] = Some(response);
+    })?;
+    Ok(OutputInspection {
+        schema: "dcx.output-inspection/v1",
+        state,
+        frequency_hz,
+        peq_db,
     })
 }
 

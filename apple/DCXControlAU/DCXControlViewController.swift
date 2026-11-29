@@ -22,6 +22,7 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         action: nil
     )
     private var stageNotchButton: NSButton?
+    private var inspectOutputsButton: NSButton?
     private var editO4Button: NSButton?
     private var keepO4Button: NSButton?
     /// Read-only capture taken while nothing is staged, with the recall
@@ -161,7 +162,10 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         ]
         localActionButtons = [stage]
 
-        let heading = NSStackView(views: [title, ChannelCapabilityMenu.make(bundle: Bundle(for: Self.self))])
+        let inspect = button("Inspect channel EQ…", action: #selector(inspectOutputs))
+        inspectOutputsButton = inspect
+        actionButtons.append(inspect)
+        let heading = NSStackView(views: [title, ChannelCapabilityMenu.make(bundle: Bundle(for: Self.self)), inspect])
         heading.orientation = .horizontal
         heading.spacing = 12
         let stack = NSStackView(views: [
@@ -348,6 +352,36 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 self?.refreshLabels()
             } catch {
                 self?.report("Selected file is not a valid bounded desired profile")
+            }
+        }
+    }
+
+    @objc private func inspectOutputs() { captureOutputInspection(selectedLane: 3) }
+
+    private func captureOutputInspection(selectedLane: Int) {
+        guard let unit = dcxAudioUnit, let target = configuredTarget, let window = view.window else { return }
+        let state = unit.controlState.view()
+        guard !state.recoveryActive, helperRecovery == nil,
+              state.projectState == nil || state.projectState?.target == target else {
+            report("Resolve the active transaction or staged target before capturing output EQ")
+            return
+        }
+        let context = ReadResponseContext(audioUnit: unit, restorationGeneration: state.restorationGeneration)
+        send(.snapshotCapture(.init(target: target, includeOutputInspection: true)), readContext: context) { [weak self] body in
+            guard let self, self.configuredTarget == target,
+                  case let .snapshotCapture(result) = body, let inspection = result.outputInspection else { return }
+            let panel = NSAlert()
+            panel.messageText = "Captured DCX channels"
+            panel.informativeText = "Estimated PEQ magnitude from captured filter settings. Room response, crossover, delay, gain and limiter effects are outside this graph."
+            let inspector = OutputInspectionView(snapshot: inspection, selectedLane: selectedLane)
+            panel.accessoryView = inspector
+            panel.addButton(withTitle: "Close")
+            panel.addButton(withTitle: "Capture again")
+            panel.beginSheetModal(for: window) { [weak self] choice in
+                guard choice == .alertSecondButtonReturn, let self, dcxAudioUnit === unit,
+                      unit.controlState.view().restorationGeneration == context.restorationGeneration,
+                      configuredTarget == target else { return }
+                captureOutputInspection(selectedLane: inspector.selectedLane)
             }
         }
     }
@@ -1109,6 +1143,7 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         keepO4Button?.isEnabled = !bridgeRequestInFlight && !helperRecoveryUnavailable
             && recoveryAuthorityMatches && isOperationAvailable(.readback)
             && state?.deviceStateUncertain == false && state?.currentSnapshot?.digest == state?.diff?.desiredSnapshotDigest
+        inspectOutputsButton?.isEnabled = !bridgeRequestInFlight && !recoveryActive && isOperationAvailable(.snapshotCapture)
         editO4Button?.isEnabled = !bridgeRequestInFlight && !recoveryActive && isOperationAvailable(.snapshotCapture)
         stageNotchButton?.isEnabled = !bridgeRequestInFlight
             && !recoveryActive
