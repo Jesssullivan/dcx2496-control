@@ -356,7 +356,9 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         }
     }
 
-    @objc private func inspectOutputs() {
+    @objc private func inspectOutputs() { captureOutputInspection(selectedLane: 3) }
+
+    private func captureOutputInspection(selectedLane: Int) {
         guard let unit = dcxAudioUnit, let target = configuredTarget, let window = view.window else { return }
         let state = unit.controlState.view()
         guard !state.recoveryActive, helperRecovery == nil,
@@ -371,9 +373,16 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
             let panel = NSAlert()
             panel.messageText = "Captured DCX channels"
             panel.informativeText = "Estimated PEQ magnitude from captured filter settings. Room response, crossover, delay, gain and limiter effects are outside this graph."
-            panel.accessoryView = OutputInspectionView(snapshot: inspection)
+            let inspector = OutputInspectionView(snapshot: inspection, selectedLane: selectedLane)
+            panel.accessoryView = inspector
             panel.addButton(withTitle: "Close")
-            panel.beginSheetModal(for: window, completionHandler: nil)
+            panel.addButton(withTitle: "Capture again")
+            panel.beginSheetModal(for: window) { [weak self] choice in
+                guard choice == .alertSecondButtonReturn, let self, dcxAudioUnit === unit,
+                      unit.controlState.view().restorationGeneration == context.restorationGeneration,
+                      configuredTarget == target else { return }
+                captureOutputInspection(selectedLane: inspector.selectedLane)
+            }
         }
     }
 

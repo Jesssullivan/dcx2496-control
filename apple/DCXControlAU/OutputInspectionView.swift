@@ -8,12 +8,14 @@ final class OutputInspectionView: NSView {
     private let graph = OutputResponsePlot()
     private let details = NSTextView()
 
-    init(snapshot: OutputInspection) {
+    var selectedLane: Int { lanes.indexOfSelectedItem }
+
+    init(snapshot: OutputInspection, selectedLane: Int) {
         self.snapshot = snapshot
         super.init(frame: NSRect(x: 0, y: 0, width: 540, height: 390))
         lanes.addItems(withTitles: snapshot.state.outputs.map { "O\($0.output) · shared output bus" })
         lanes.addItems(withTitles: ["Input A", "Input B", "Input C", "Input SUM"])
-        lanes.selectItem(at: 3)
+        lanes.selectItem(at: selectedLane)
         lanes.target = self
         lanes.action = #selector(selectLane)
         details.isEditable = false
@@ -48,11 +50,12 @@ final class OutputInspectionView: NSView {
             let output = snapshot.state.outputs[index]
             graph.samples = snapshot.peq_db[index]
             var lines: [String] = []
-            for name in output.fields.keys.sorted() {
+            let eqFields = ["eq_enabled", "eq_count", "peq"]
+            for name in eqFields + output.fields.keys.filter({ !eqFields.contains($0) }).sorted() {
                 guard let field = output.fields[name] else { continue }
                 if name == "peq", case let .array(bands) = field {
                     for case let .object(band) in bands where band["active"] == .bool(true) {
-                        let kind = Self.format(band["kind"])
+                        let kind = Self.format(band["kind"]).replacingOccurrences(of: "_", with: " ")
                         let gain = Self.format(band["gain_db"])
                         let hz = Self.format(band["frequency_hz"])
                         var shape = "Q \(Self.format(band["q"]))"
@@ -63,7 +66,8 @@ final class OutputInspectionView: NSView {
                         lines.append("Band \(Self.format(band["band"]))   \(kind)   \(hz) Hz   \(gain) dB   \(shape)")
                     }
                 } else {
-                    lines.append("\(name)   \(Self.format(field))")
+                    let label = name.replacingOccurrences(of: "_", with: " ").replacingOccurrences(of: ".", with: " ").capitalized
+                    lines.append("\(label)   \(Self.format(field))")
                 }
             }
             if output.fields["limiter.enabled"] == nil {
@@ -90,7 +94,18 @@ final class OutputInspectionView: NSView {
         case let .number(n): return String(format: "%g", n)
         case let .bool(b): return b ? "on" : "off"
         case let .object(fields):
-            return fields.keys.sorted().map { "\($0) \(format(fields[$0]))" }.joined(separator: "   ")
+            if fields["out_of_domain"] == .bool(true) {
+                return "Outside reviewed range · code \(format(fields["code"]))"
+            }
+            let units = [("frequency_hz", "Hz"), ("gain_db", "dB"), ("threshold_db", "dB"),
+                         ("release_ms_log_hypothesis", "ms (estimated)"), ("long_mm", "mm"), ("short_mm", "mm")]
+            for (metric, unit) in units where fields[metric] != nil {
+                return "\(format(fields[metric])) \(unit)"
+            }
+            for key in ["enabled", "bands", "filter", "source", "muted", "inverted"] where fields[key] != nil {
+                return format(fields[key])
+            }
+            return "unavailable"
         default: return "unavailable"
         }
     }
