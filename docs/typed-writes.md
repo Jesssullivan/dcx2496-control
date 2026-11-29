@@ -155,7 +155,8 @@ Golden vectors in `crates/dcx-core/src/typed_write/tests.rs`:
 
 - The UltradrivePi example "set in A gain of device #1 to +6dB",
   `F0 00 20 32 00 0E 20 01 01 02 01 52 F7`, is reproduced byte for byte.
-  The default policy refuses it, because +6 dB is above the 0 dB ceiling.
+  The default policy refuses it, because an input gain stays at or below
+  0 dB.
 - D1, O1 HPF LR24 at 80 Hz: `05 43 00 40`, `05 42 00 08`.
 - D4, O4 HPF LR24 at 100 Hz (99.4 Hz): `08 43 00 4A`, `08 42 00 08`.
 - O1 band 1 bell at 63 Hz, -6 dB, Q 4, from a flat band: `05 15 00 5A`
@@ -198,17 +199,20 @@ Golden vectors in `crates/dcx-core/src/typed_write/tests.rs`:
   - loosening an active high-pass unless both `allow_protection_change` and
     `--allow-protection-change` are set. Loosening means changing its type,
     switching it off, or lowering its corner;
-  - a summed level rise of more than `--max-gain-step-db` (default and
-    maximum 3 dB). The sum covers every output and input gain rise, every
-    limiter threshold rise, and every rise in a PEQ band's effective gain
-    (its gain while active, 0 dB while inactive). Moving or reshaping an
-    active band (its frequency, Q, kind or slope) counts as releasing its
-    whole baseline cut at the old position, then a new cut, so moving a
-    -15 dB cut off a room mode spends 15 dB. Shallower cuts, moved cuts,
-    switching PEQ off over a cut, and raising two gains on one path
-    therefore share one budget;
-  - a rising output or input gain above `--gain-ceiling-db` (default and
-    maximum 0 dB). A cut from above the ceiling is admitted;
+  - a summed level rise above unity of more than `--max-gain-step-db`
+    (default and maximum 3 dB). The sum covers the part above 0 dB of every
+    output and input gain rise and of every rise in a PEQ band's effective
+    gain (its gain while active, 0 dB while inactive), and every limiter
+    threshold rise. A cut lifted toward 0 dB, flat, spends nothing, whatever
+    its size: a shallower cut, a moved or reshaped band (it releases its
+    whole baseline cut, then makes a new one), PEQ switched off over a cut,
+    and an output gain raised toward 0 dB all go in one plan. Jess chose
+    this on 2026-11-29 (Linear TIN-5385, "Also allow +3 dB O4 gain"), so the
+    practice-room O4 cuts could be lifted in one apply. Before it, every
+    such release was stepped 3 dB at a time;
+  - a rising output gain above `--gain-ceiling-db` (default and maximum
+    +3 dB), or a rising input gain above the lower of that and 0 dB. A cut
+    from above the ceiling is admitted;
   - switching a limiter off in a plan that addresses any other output.
     One plan turns one output's limiter off. See "Limiter off and the O1/O2
     limiter link" below;
@@ -233,8 +237,9 @@ Golden vectors in `crates/dcx-core/src/typed_write/tests.rs`:
   rollback would unmute it; O5 and O6 read muted on the bench since
   2026-10-09, so this costs nothing operationally. `dcxctl routing
   desired-profile` accepts `--o5-mute on` and `--o6-mute on` only.
-  `ApplyPlanV1` also refuses a level gain rise above unity or of more than
-  +3 dB, a limiter-threshold rise of more than +3 dB, and any typed-write-lane action (O1-O3 mute or a typed field) while O5 or
+  `ApplyPlanV1` also refuses an output gain rise above +3 dB, an input gain
+  rise above 0 dB, a level rise of more than +3 dB above unity, a
+  limiter-threshold rise of more than +3 dB, and any typed-write-lane action (O1-O3 mute or a typed field) while O5 or
   O6 reads unmuted. Rollback is exempt from the level rules because it
   restores a verified baseline. `control apply` and `control rollback` refuse
   any carrier that holds a typed-write-lane address (the typed fields and the

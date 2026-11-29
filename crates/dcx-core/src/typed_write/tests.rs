@@ -132,7 +132,7 @@ fn protocol_notes_input_a_gain_example_is_reproduced_exactly() {
         hex_upper(&command.encode().unwrap()),
         "F0002032000E200101020152F7"
     );
-    // The same change as a plan is refused by the 0 dB ceiling.
+    // The same change as a plan is refused: an input gain stays at 0 dB.
     assert!(matches!(
         run(vec![TypedChange::InputGain {
             input: InputName::A,
@@ -709,33 +709,61 @@ fn routing_needs_both_consents_is_o3_o4_only_and_never_joins_an_unmute() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn level_rises_are_bounded_by_step_and_ceiling() {
     let mut builder = Builder::new();
     builder.set(5, GAIN_PARAMETER, 100);
     builder.set(5, LIMITER_THRESHOLD_PARAMETER, 100);
     let base = builder.snapshot();
     let attempt = |changes, policy: WritePolicyV1| plan_writes(&base, &plan(changes), &policy);
-    // -5 dB -> -1.9 dB is +3.1 dB: refused. -5 -> -2 is exactly +3 dB.
+    // A rise toward 0 dB is free: -5 dB -> 0 dB is admitted in one plan.
+    // Above unity it spends the step: -5 dB -> +3 dB spends 3 dB and is
+    // admitted; +3.1 dB passes the +3 dB output ceiling and is refused.
+    for gain_db in [-1.9, 0.0, 3.0] {
+        assert!(
+            attempt(
+                vec![TypedChange::OutputGain { output: 1, gain_db }],
+                WritePolicyV1::default()
+            )
+            .is_ok(),
+            "{gain_db}"
+        );
+    }
     assert!(matches!(
         attempt(
             vec![TypedChange::OutputGain {
                 output: 1,
-                gain_db: -1.9
+                gain_db: 3.1
             }],
             WritePolicyV1::default()
         ),
-        Err(TypedWriteError::GainStep { .. })
+        Err(TypedWriteError::GainCeiling { .. })
     ));
+    // A tighter step binds above unity only: -5 dB -> +1 dB spends 1 dB.
+    let narrow = WritePolicyV1 {
+        max_gain_step_db: 1.0,
+        ..WritePolicyV1::default()
+    };
     assert!(
         attempt(
             vec![TypedChange::OutputGain {
                 output: 1,
-                gain_db: -2.0
+                gain_db: 1.0
             }],
-            WritePolicyV1::default()
+            narrow
         )
         .is_ok()
     );
+    assert!(matches!(
+        attempt(
+            vec![TypedChange::OutputGain {
+                output: 1,
+                gain_db: 1.1
+            }],
+            narrow
+        ),
+        Err(TypedWriteError::GainStep { .. })
+    ));
     // A tighter step and ceiling bind.
     let tight = WritePolicyV1 {
         max_gain_step_db: 1.0,
@@ -775,10 +803,10 @@ fn level_rises_are_bounded_by_step_and_ceiling() {
         ),
         Err(TypedWriteError::GainStep { .. })
     ));
-    // A ceiling above 0 dB or a step above 3 dB is not a policy.
+    // A ceiling above +3 dB or a step above 3 dB is not a policy.
     for policy in [
         WritePolicyV1 {
-            gain_ceiling_db: 0.5,
+            gain_ceiling_db: 3.5,
             ..WritePolicyV1::default()
         },
         WritePolicyV1 {
@@ -1292,24 +1320,44 @@ fn limiter_off_replay_from_o2_admits_o1_and_dump0_101() {
 }
 
 #[test]
-fn core_carriers_refuse_level_rises_past_unity_or_three_db() {
+fn core_carriers_refuse_level_rises_past_their_ceiling() {
     let mut builder = Builder::new();
     builder.set(5, GAIN_PARAMETER, 100);
+    builder.set(1, GAIN_PARAMETER, 100);
     let base = builder.snapshot();
     let gain = |value| DirectParameterAction::new(5, GAIN_PARAMETER, value).unwrap();
+    let input = |value| DirectParameterAction::new(1, GAIN_PARAMETER, value).unwrap();
+    // An output gain rises freely to unity and on to +3 dB (code 180).
+    for value in [131, 150, 180] {
+        assert!(
+            ApplyTransactionV1::stage_projected(base.clone(), vec![gain(value)]).is_ok(),
+            "{value}"
+        );
+    }
     assert!(matches!(
-        ApplyTransactionV1::stage_projected(base.clone(), vec![gain(131)]),
+        ApplyTransactionV1::stage_projected(base.clone(), vec![gain(181)]),
         Err(ApplyTransactionError::Plan(
-            ApplyPlanError::LevelStepTooLarge { .. }
+            ApplyPlanError::LevelAboveCeiling { .. }
         ))
     ));
-    assert!(ApplyTransactionV1::stage_projected(base.clone(), vec![gain(130)]).is_ok());
-    let mut builder = Builder::new();
-    builder.set(5, GAIN_PARAMETER, 140);
+    // An input gain rises freely to unity and never past it.
+    assert!(ApplyTransactionV1::stage_projected(base.clone(), vec![input(150)]).is_ok());
     assert!(matches!(
-        ApplyTransactionV1::stage_projected(builder.snapshot(), vec![gain(151)]),
+        ApplyTransactionV1::stage_projected(base.clone(), vec![input(151)]),
         Err(ApplyTransactionError::Plan(
-            ApplyPlanError::LevelAboveUnity { .. }
+            ApplyPlanError::LevelAboveCeiling { .. }
+        ))
+    ));
+    // A limiter threshold still rises by at most 3 dB.
+    let mut builder = Builder::new();
+    builder.set(5, LIMITER_THRESHOLD_PARAMETER, 100);
+    let threshold =
+        |value| DirectParameterAction::new(5, LIMITER_THRESHOLD_PARAMETER, value).unwrap();
+    assert!(ApplyTransactionV1::stage_projected(builder.snapshot(), vec![threshold(130)]).is_ok());
+    assert!(matches!(
+        ApplyTransactionV1::stage_projected(builder.snapshot(), vec![threshold(131)]),
+        Err(ApplyTransactionError::Plan(
+            ApplyPlanError::LevelStepTooLarge { .. }
         ))
     ));
     // A baseline already above unity may still be cut, and its rollback
@@ -1647,31 +1695,26 @@ fn loosening_an_active_high_pass_needs_both_consents() {
 }
 
 #[test]
-fn level_rises_are_summed_across_gains_and_peq_bands() {
+fn level_rises_above_unity_are_summed_and_cuts_lift_to_flat_freely() {
     let mut builder = Builder::new();
-    builder.set(1, GAIN_PARAMETER, 120);
-    builder.set(5, GAIN_PARAMETER, 120);
+    builder.set(5, GAIN_PARAMETER, 150);
+    builder.set(6, GAIN_PARAMETER, 150);
     builder.set(5, EQ_ENABLED_PARAMETER, 1);
     builder.set(5, EQ_COUNT_PARAMETER, 1);
-    builder.set(5, band_parameter(1, BandField::Gain), 100);
+    builder.set(5, band_parameter(1, BandField::Gain), 0);
     let base = builder.snapshot();
     let attempt = |changes| plan_writes(&base, &plan(changes), &WritePolicyV1::default());
-    // +2 dB input A and +2 dB O1 gain are each inside the step, not together.
+    // +2 dB on O1 and +2 dB on O2 above unity are each inside the step, not
+    // together.
+    let gain = |output, gain_db| TypedChange::OutputGain { output, gain_db };
+    assert!(attempt(vec![gain(1, 2.0)]).is_ok());
     assert!(matches!(
-        attempt(vec![
-            TypedChange::InputGain {
-                input: InputName::A,
-                gain_db: -1.0,
-            },
-            TypedChange::OutputGain {
-                output: 1,
-                gain_db: -1.0,
-            },
-        ]),
+        attempt(vec![gain(1, 2.0), gain(2, 2.0)]),
         Err(TypedWriteError::GainStep { .. })
     ));
-    // A shallower active cut counts: -5 dB to -1 dB is +4 dB. The band stays
-    // at its baseline 640 Hz (code 160), Q 1 (code 20), so only its gain moves.
+    // A -15 dB active cut lifts to -3 dB or to flat in one plan, whatever
+    // the size. The band stays at its baseline 640 Hz (code 160), Q 1 (code
+    // 20), so only its gain moves.
     let band = |gain_db| TypedChange::PeqBand {
         output: 1,
         band: 1,
@@ -1681,46 +1724,28 @@ fn level_rises_are_summed_across_gains_and_peq_bands() {
         q: 1.0,
         shelf_slope_db: None,
     };
-    assert!(matches!(
-        attempt(vec![band(-1.0)]),
-        Err(TypedWriteError::GainStep { .. })
-    ));
-    assert!(attempt(vec![band(-2.0)]).is_ok());
-    // Switching PEQ off releases the -5 dB cut: also +5 dB.
-    assert!(matches!(
+    assert!(attempt(vec![band(-3.0)]).is_ok());
+    assert!(attempt(vec![band(0.0)]).is_ok());
+    // With the cut lifted to flat, +3 dB of O1 gain still fits the step.
+    assert!(attempt(vec![band(0.0), gain(1, 3.0)]).is_ok());
+    // Switching PEQ off releases the cut toward flat: free.
+    assert!(
         attempt(vec![TypedChange::PeqEnabled {
             output: 1,
             enabled: false,
-        }]),
-        Err(TypedWriteError::GainStep { .. })
-    ));
-    // Moving an active cut releases its whole depth at the old frequency,
-    // whatever the new cut is: moving the -5 dB cut is +5 dB at 640 Hz.
-    let moved = |gain_db| TypedChange::PeqBand {
+        }])
+        .is_ok()
+    );
+    // Moving or reshaping an active cut releases it to flat: free.
+    let moved = TypedChange::PeqBand {
         output: 1,
         band: 1,
         filter: PeqKind::Bell,
         frequency_hz: 63.0,
-        gain_db,
+        gain_db: -5.0,
         q: 4.0,
         shelf_slope_db: None,
     };
-    assert!(matches!(
-        attempt(vec![moved(-5.0)]),
-        Err(TypedWriteError::GainStep { .. })
-    ));
-    // A cut no deeper than the step may still be moved: -2 dB releases +2 dB.
-    builder.set(5, band_parameter(1, BandField::Gain), 130);
-    let shallow = builder.snapshot();
-    assert!(
-        plan_writes(
-            &shallow,
-            &plan(vec![moved(-2.0)]),
-            &WritePolicyV1::default()
-        )
-        .is_ok()
-    );
-    // Reshaping alone (a new Q at the same frequency) also releases it.
     let reshaped = TypedChange::PeqBand {
         output: 1,
         band: 1,
@@ -1730,9 +1755,12 @@ fn level_rises_are_summed_across_gains_and_peq_bands() {
         q: 4.0,
         shelf_slope_db: None,
     };
+    assert!(attempt(vec![moved]).is_ok());
+    assert!(attempt(vec![reshaped]).is_ok());
+    // A boost is still refused under every policy.
     assert!(matches!(
-        attempt(vec![reshaped]),
-        Err(TypedWriteError::GainStep { .. })
+        attempt(vec![band(0.5)]),
+        Err(TypedWriteError::EqBoost { .. })
     ));
 }
 
@@ -1907,9 +1935,11 @@ fn write_rollback_refuses_a_non_reverse_order() {
 }
 
 #[test]
-fn moving_a_deep_active_cut_spends_the_rise_budget() {
+fn moving_a_deep_active_cut_releases_it_toward_flat_for_free() {
     // Review finding 4: moving an active -15 dB bell off the 63 Hz front
     // mode releases all 15 dB at 63 Hz, exactly as releasing it by gain.
+    // Since 2026-11-29 (Jess, TIN-5385) a release toward flat is not
+    // counted against the step, so both moves are admitted in one plan.
     let mut builder = Builder::new();
     builder.set(5, EQ_ENABLED_PARAMETER, 1);
     builder.set(5, EQ_COUNT_PARAMETER, 1);
@@ -1927,10 +1957,7 @@ fn moving_a_deep_active_cut_spends_the_rise_budget() {
         shelf_slope_db: None,
     };
     for change in [band(63.0, 0.0, 4.0), band(10_000.0, -15.0, 10.0)] {
-        assert!(matches!(
-            plan_writes(&base, &plan(vec![change]), &WritePolicyV1::default()),
-            Err(TypedWriteError::GainStep { .. })
-        ));
+        assert!(plan_writes(&base, &plan(vec![change]), &WritePolicyV1::default()).is_ok());
     }
 }
 

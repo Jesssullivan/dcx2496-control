@@ -406,27 +406,26 @@ fn chain_gains(baseline: &SnapshotV1, profile: &DcxOutputProfileV1) -> Vec<Vec<(
 }
 
 #[test]
-fn the_planner_reproduces_tonights_band_7_retune_exactly() {
+fn the_planner_releases_tonights_band_7_in_one_step_then_retunes() {
     let states = replay();
     // d3989341 -> aaeba8e5 -> bb2ae4f7 -> 7dff30d7 (states 2 through 5).
+    // The night stepped -6, -3, 0 dB under the old 3 dB release rule. Since
+    // 2026-11-29 (Jess, TIN-5385) a release toward flat is free, so the
+    // planner lifts the cut to 0 dB in one step and retunes from there.
     assert_eq!(
         chain_gains(&states[2].1, &profile_at(&states[5].1)),
-        vec![
-            vec![(7, 120, 161)],
-            vec![(7, 150, 161)],
-            vec![(7, 100, 141)]
-        ]
+        vec![vec![(7, 150, 161)], vec![(7, 100, 141)]]
     );
 }
 
 #[test]
-fn the_planner_steps_tonights_band_2_low_shelf_exactly() {
+fn the_planner_releases_tonights_band_2_low_shelf_in_one_step() {
     let states = replay();
     // 924fb384 -> ae4fafab -> 5861ff9f -> 6f5c4148 (states 15 through 18).
     let target = profile_at(&states[18].1);
     assert_eq!(
         chain_gains(&states[15].1, &target),
-        vec![vec![(2, 120, 101)], vec![(2, 150, 101)], vec![(2, 0, 106)]]
+        vec![vec![(2, 150, 101)], vec![(2, 0, 106)]]
     );
 }
 
@@ -448,22 +447,26 @@ fn the_planner_chain_from_143d32b5_to_1dc18140() {
     let profile = profile();
     let chain = plan_profile_chain(&baseline, &profile, "x", &WritePolicyV1::default()).unwrap();
     assert_eq!(chain.status, "planned");
-    // Free moves first (bands 6-8 written and switched on), then the
-    // releases of bands 2, 3 and 4 in 3 dB steps, each retuned from 0 dB.
+    // Free moves first: bands 6-8 written and switched on, and the
+    // releases of bands 2, 3 and 4 to 0 dB, toward flat. Then each is
+    // retuned from 0 dB.
     assert_eq!(
         chain_gains(&baseline, &profile),
         vec![
-            vec![(2, 120, 101), (6, 100, 183), (7, 100, 141), (8, 90, 228)],
-            vec![(2, 150, 101)],
-            vec![(2, 0, 106), (3, 130, 118)],
-            vec![(3, 150, 118), (4, 120, 251)],
-            vec![(3, 90, 161), (4, 150, 251)],
-            vec![(4, 60, 237)],
+            vec![
+                (2, 150, 101),
+                (3, 150, 118),
+                (4, 150, 251),
+                (6, 100, 183),
+                (7, 100, 141),
+                (8, 90, 228)
+            ],
+            vec![(2, 0, 106), (3, 90, 161), (4, 60, 237)],
         ]
     );
     assert!(chain.steps.iter().all(|step| step.rise_db <= 3.0));
-    assert_eq!(chain.budget.transactions, 6);
-    assert_eq!(chain.budget.apply_remote_mode_writes_total, 30);
+    assert_eq!(chain.budget.transactions, 2);
+    assert_eq!(chain.budget.apply_remote_mode_writes_total, 10);
     // The planned end state is the night's replayed end state, except band
     // 9's stored values, which the refused count-9 write left behind.
     let (_, night) = replay().pop().unwrap();
@@ -529,7 +532,7 @@ fn an_unmuted_profile_never_unmutes_a_muted_output() {
     let baseline = builder.snapshot();
     let chain = plan_profile_chain(&baseline, &profile(), "x", &WritePolicyV1::default()).unwrap();
     assert!(chain.held_muted);
-    assert_eq!(chain.steps.len(), 6);
+    assert_eq!(chain.steps.len(), 2);
     for step in &chain.steps {
         assert!(
             step.transaction

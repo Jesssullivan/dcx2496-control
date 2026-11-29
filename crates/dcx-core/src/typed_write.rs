@@ -42,10 +42,11 @@ use crate::{
         LINKED_CROSSOVERS, LINKED_LIMITER_OUTPUTS, LONG_DELAY_PARAMETER,
         LOW_PASS_FREQUENCY_PARAMETER, LOW_PASS_TYPE_PARAMETER, LinkEvidence, MAX_ACTIVE_PEQ_BANDS,
         MAX_FREQUENCY_CODE, MAX_LEVEL_STEP_CODES, MAX_LIMITER_RELEASE_CODE,
-        MAX_LIMITER_THRESHOLD_CODE, MAX_LONG_DELAY_CODE, MAX_SHORT_DELAY_CODE, MUTE_PARAMETER,
-        OUTPUT_COUNT, OutputField, PEQ_BANDS, POLARITY_PARAMETER, ReviewedAddress,
-        SHORT_DELAY_PARAMETER, SOURCE_PARAMETER, TYPED_WRITE_OUTPUTS, UNITY_GAIN_CODE,
-        band_parameter, output_channel, reviewed_address, routing_rank,
+        MAX_LIMITER_THRESHOLD_CODE, MAX_LONG_DELAY_CODE, MAX_OUTPUT_GAIN_CODE,
+        MAX_SHORT_DELAY_CODE, MUTE_PARAMETER, OUTPUT_COUNT, OutputField, PEQ_BANDS,
+        POLARITY_PARAMETER, ReviewedAddress, SHORT_DELAY_PARAMETER, SOURCE_PARAMETER,
+        TYPED_WRITE_OUTPUTS, UNITY_GAIN_CODE, band_parameter, budgeted_rise, output_channel,
+        reviewed_address, routing_rank,
     },
     peq_bank::{self, PeqBankError, decode_peq_bank, frequency_hz, gain_db, q_value},
     protocol::{DeviceId, DirectParameterAction, DirectParameterCommand, ProtocolError},
@@ -68,10 +69,12 @@ pub const MAX_WRITE_CHANGES: usize = 32;
 pub const DEFAULT_MAX_ACTIONS: usize = 16;
 /// Hard largest number of direct-parameter actions in one apply frame.
 pub const HARD_MAX_ACTIONS: usize = 32;
-/// Default and largest per-plan level increase in dB.
+/// Default and largest per-plan level increase above unity in dB. A rise
+/// toward 0 dB, flat, is not counted.
 pub const MAX_GAIN_STEP_DB: f64 = 3.0;
-/// Default and largest absolute level ceiling in dB.
-pub const MAX_GAIN_CEILING_DB: f64 = 0.0;
+/// Default and largest absolute output gain ceiling in dB. Input gains stay
+/// at or below 0 dB.
+pub const MAX_GAIN_CEILING_DB: f64 = 3.0;
 /// Long delay step in millimetres.
 pub const LONG_DELAY_STEP_MM: u32 = 50;
 /// Short delay step in millimetres.
@@ -414,9 +417,11 @@ impl WritePlanV1 {
 /// Caller write policy. Every limit can only be tightened from its default.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WritePolicyV1 {
-    /// Largest level (and limiter threshold) increase per plan, 0 through 3 dB.
+    /// Largest level increase above unity (and limiter threshold increase)
+    /// per plan, 0 through 3 dB.
     pub max_gain_step_db: f64,
-    /// Absolute output and input gain ceiling, -15 through 0 dB.
+    /// Absolute output gain ceiling, -15 through +3 dB. Input gains are also
+    /// held at or below 0 dB.
     pub gain_ceiling_db: f64,
     /// Largest number of direct-parameter actions, 1 through [`HARD_MAX_ACTIONS`].
     pub max_actions: usize,
@@ -447,7 +452,7 @@ impl WritePolicyV1 {
     ///
     /// # Errors
     ///
-    /// Rejects a step above 3 dB or below 0, a ceiling above 0 dB or below
+    /// Rejects a step above 3 dB or below 0, a ceiling above +3 dB or below
     /// -15 dB, a non-finite value, or an action limit outside 1 through 32.
     pub fn validate(&self) -> Result<(), TypedWriteError> {
         if !self.max_gain_step_db.is_finite()
@@ -483,7 +488,7 @@ impl WritePolicyV1 {
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn ceiling_code(&self) -> u16 {
         (((self.gain_ceiling_db + 15.0) * 10.0 + FLOAT_TOLERANCE).floor() as u16)
-            .min(UNITY_GAIN_CODE)
+            .min(MAX_OUTPUT_GAIN_CODE)
     }
 }
 
@@ -1508,10 +1513,13 @@ fn check_high_pass_protection(
 ///   one limiter off at a time (Legalab ruling 105, and ruling 108 in Linear
 ///   TIN-5385 comment `15475103`). The switch is not a level and is not
 ///   counted in the step budget;
-/// - the summed rise of every level gain, limiter threshold, and effective
-///   PEQ band gain (a band's gain while active, unity while inactive) is at
-///   most the policy step, so rises on one path cannot add up past it;
-/// - a rising level gain stays at or below the policy ceiling;
+/// - the summed rise above unity of every level gain and effective PEQ band
+///   gain (a band's gain while active, unity while inactive), plus every
+///   limiter threshold rise, is at most the policy step, so rises on one path
+///   cannot add up past it. A cut lifted toward 0 dB, flat, spends nothing
+///   (Jess's choice, Linear TIN-5385, 2026-11-29);
+/// - a rising output gain stays at or below the policy ceiling (at most
+///   +3 dB), and a rising input gain at or below the lower of it and 0 dB;
 /// - the actions follow the safe in-frame phase order [`plan_writes`] emits
 ///   (mutes on first, unmutes last, a band's gain first when its cut deepens),
 ///   so a frame cut short never leaves an output louder than both end states;
@@ -1519,7 +1527,7 @@ fn check_high_pass_protection(
 ///
 /// Moving or reshaping an active PEQ band (frequency, Q, kind or slope)
 /// counts as releasing its whole baseline cut at the old position, then a
-/// new cut: the released depth is spent from the step budget.
+/// new cut. The release ends at unity, so it spends nothing.
 ///
 /// # Errors
 ///
@@ -1591,19 +1599,7 @@ pub fn check_policy(
             }
             _ => {}
         }
-        let step_limited =
-            address.field.is_level() || address.field == OutputField::LimiterThreshold;
-        if step_limited && after > before {
-            rise += u32::from(after - before);
-        }
-        if address.field.is_level() && after > before && after > policy.ceiling_code() {
-            return Err(TypedWriteError::GainCeiling {
-                field: address.field.label(),
-                output: address.output,
-                after_db: gain_db(after),
-                ceiling_db: policy.gain_ceiling_db,
-            });
-        }
+        rise += level_spend(address, before, after, policy)?;
     }
     if unmutes && sources {
         return Err(TypedWriteError::UnmuteWithRouting);
@@ -1629,6 +1625,37 @@ pub fn check_policy(
         });
     }
     Ok(())
+}
+
+/// Codes one level or limiter-threshold action spends from the step budget,
+/// after checking a rising level gain against its ceiling: the policy
+/// ceiling for output gain (at most +3 dB), and the lower of it and 0 dB for
+/// an input gain. A level spends only its rise above unity; a threshold
+/// spends its whole rise.
+fn level_spend(
+    address: ReviewedAddress,
+    before: u16,
+    after: u16,
+    policy: &WritePolicyV1,
+) -> Result<u32, TypedWriteError> {
+    if address.field.is_level() {
+        let ceiling = policy
+            .ceiling_code()
+            .min(address.field.level_ceiling_code());
+        if after > before && after > ceiling {
+            return Err(TypedWriteError::GainCeiling {
+                field: address.field.label(),
+                output: address.output,
+                after_db: gain_db(after),
+                ceiling_db: gain_db(ceiling),
+            });
+        }
+        return Ok(u32::from(budgeted_rise(before, after)));
+    }
+    if address.field == OutputField::LimiterThreshold && after > before {
+        return Ok(u32::from(after - before));
+    }
+    Ok(0)
 }
 
 /// Policy for predicted linked-crossover follower moves (observed and
@@ -1696,13 +1723,15 @@ fn effective_band_gain(
     }
 }
 
-/// Summed rise, in gain codes, of one output's effective PEQ band gains.
+/// Summed rise above unity, in gain codes, of one output's effective PEQ
+/// band gains ([`budgeted_rise`]).
 ///
 /// A band active in the baseline whose frequency, Q, kind or slope differs in
 /// `desired` releases its whole baseline cut at the old position, whatever
-/// the new cut is, so it counts as a release to unity (`UNITY - before`)
-/// rather than `after - before`. Moving a -15 dB cut off a room mode is a
-/// +15 dB rise at that mode.
+/// the new cut is, so it counts as a release to unity. Moving a -15 dB cut
+/// off a room mode is a +15 dB rise at that mode, toward flat, and spends
+/// nothing. Under the cut-only rule every effective gain is at or below
+/// unity, so this sum stays 0; it binds only if a boost were ever admitted.
 fn peq_rise(
     baseline: &SnapshotV1,
     desired: &SnapshotV1,
@@ -1730,7 +1759,7 @@ fn peq_rise(
         } else {
             effective_band_gain(desired, output, band)?
         };
-        rise += u32::from(after.saturating_sub(before));
+        rise += u32::from(budgeted_rise(before, after));
     }
     Ok(rise)
 }

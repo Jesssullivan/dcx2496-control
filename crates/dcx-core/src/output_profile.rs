@@ -15,14 +15,13 @@
 //! previous step's predicted snapshot, so each step is exactly one `write
 //! apply` transaction (5 remote-mode writes, one direct frame) with its exact
 //! touched-address rollback (3 remote-mode writes), and every write-policy
-//! rule holds per step: at most a 3 dB summed rise, no level above 0 dB,
-//! cut-only EQ, O5/O6 muted and never addressed, no unmute and no source
-//! change. The planner sequences what one step may not do:
+//! rule holds per step: at most a 3 dB summed rise above unity (a cut
+//! lifted toward 0 dB, flat, is free), output gain at most +3 dB, cut-only
+//! EQ, O5/O6 muted and never addressed, no unmute and no source change. The
+//! planner sequences what one step may not do:
 //!
 //! - a cut band whose shape (frequency, Q, kind or slope) changes is first
-//!   raised to 0 dB in moves of at most the step budget, and is retuned only
-//!   from 0 dB, in a later step (2026-10-21: band 7 went -6, -3, 0, then
-//!   420 Hz);
+//!   raised to 0 dB, and is retuned only from 0 dB, in a later step;
 //! - a band leaving the active set is raised to 0 dB before the count drops;
 //! - a band entering the active set is written before the count rises (the
 //!   same step may do both, because the frame writes band fields first);
@@ -44,9 +43,10 @@ use crate::{
         GAIN_PARAMETER, HIGH_PASS_FREQUENCY_PARAMETER, HIGH_PASS_TYPE_PARAMETER,
         LIMITER_ENABLED_PARAMETER, LIMITER_THRESHOLD_PARAMETER, LONG_DELAY_PARAMETER,
         LOW_PASS_FREQUENCY_PARAMETER, LOW_PASS_TYPE_PARAMETER, MAX_ACTIVE_PEQ_BANDS,
-        MAX_FREQUENCY_CODE, MAX_GAIN_CODE, MAX_LIMITER_THRESHOLD_CODE, MAX_Q_CODE, MUTE_PARAMETER,
-        PEQ_BANDS, POLARITY_PARAMETER, SHORT_DELAY_PARAMETER, SOURCE_PARAMETER, UNITY_GAIN_CODE,
-        band_parameter, output_channel, reviewed_address,
+        MAX_FREQUENCY_CODE, MAX_GAIN_CODE, MAX_LIMITER_THRESHOLD_CODE, MAX_OUTPUT_GAIN_CODE,
+        MAX_Q_CODE, MUTE_PARAMETER, PEQ_BANDS, POLARITY_PARAMETER, SHORT_DELAY_PARAMETER,
+        SOURCE_PARAMETER, UNITY_GAIN_CODE, band_parameter, budgeted_rise, output_channel,
+        reviewed_address,
     },
     peq_bank::{frequency_hz, gain_db, q_value},
     routing::OutputSource,
@@ -822,8 +822,10 @@ fn active(enabled: u16, count: u16, band: u8) -> bool {
 }
 
 /// Summed rise, in gain codes, from one output state to another, as the write
-/// policy counts it: the output gain rise plus each band's effective-gain
-/// rise, where an active band whose shape changes releases its whole cut.
+/// policy counts it: the output gain rise above unity plus each band's
+/// effective-gain rise above unity ([`budgeted_rise`]), where an active band
+/// whose shape changes releases its whole cut. A cut lifted toward flat
+/// spends nothing.
 fn rise_codes(before: &OutputState, after: &OutputState) -> u16 {
     let effective = |state: &OutputState, number: u8| {
         if active(state.eq_enabled, state.eq_count, number) {
@@ -832,7 +834,7 @@ fn rise_codes(before: &OutputState, after: &OutputState) -> u16 {
             UNITY_GAIN_CODE
         }
     };
-    let mut rise = after.gain.saturating_sub(before.gain);
+    let mut rise = budgeted_rise(before.gain, after.gain);
     for number in 1..=PEQ_BANDS {
         let moved = active(before.eq_enabled, before.eq_count, number)
             && !before.band(number).same_shape(after.band(number));
@@ -841,7 +843,7 @@ fn rise_codes(before: &OutputState, after: &OutputState) -> u16 {
         } else {
             effective(after, number)
         };
-        rise += after_gain.saturating_sub(effective(before, number));
+        rise += budgeted_rise(effective(before, number), after_gain);
     }
     rise
 }
@@ -905,7 +907,7 @@ impl Selection {
     }
 
     fn gain(&mut self, current: u16, goal: u16) {
-        let rise = goal.saturating_sub(current);
+        let rise = budgeted_rise(current, goal);
         self.add(
             TypedChange::OutputGain {
                 output: self.output,
@@ -1024,21 +1026,37 @@ fn select_step(state: &OutputState, target: &Target, selection: &mut Selection) 
             _ => UNITY_GAIN_CODE,
         };
         if goal_gain > current.gain {
-            let take = (goal_gain - current.gain).min(selection.remaining_rise());
-            if take > 0 {
+            let raised_gain = capped_rise(current.gain, goal_gain, selection.remaining_rise());
+            if raised_gain > current.gain {
                 let raised = Band {
-                    gain: current.gain + take,
+                    gain: raised_gain,
                     ..current
                 };
-                selection.band(number, current, raised, take);
+                selection.band(
+                    number,
+                    current,
+                    raised,
+                    budgeted_rise(current.gain, raised_gain),
+                );
             }
         }
     }
     if target.gain > state.gain {
-        let take = (target.gain - state.gain).min(selection.remaining_rise());
-        if take > 0 {
-            selection.gain(state.gain, state.gain + take);
+        let raised = capped_rise(state.gain, target.gain, selection.remaining_rise());
+        if raised > state.gain {
+            selection.gain(state.gain, raised);
         }
+    }
+}
+
+/// Highest code at or below `goal` that a rise from `current` reaches while
+/// spending at most `budget` codes above unity. A rise toward unity is free.
+fn capped_rise(current: u16, goal: u16, budget: u16) -> u16 {
+    let floor = current.max(UNITY_GAIN_CODE);
+    if goal <= floor {
+        goal
+    } else {
+        goal.min(floor + budget)
     }
 }
 
@@ -1153,7 +1171,8 @@ fn step_codes(policy: &WritePolicyV1) -> u16 {
 
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn ceiling_code(policy: &WritePolicyV1) -> u16 {
-    (((policy.gain_ceiling_db + 15.0) * 10.0 + FLOAT_TOLERANCE).floor() as u16).min(UNITY_GAIN_CODE)
+    (((policy.gain_ceiling_db + 15.0) * 10.0 + FLOAT_TOLERANCE).floor() as u16)
+        .min(MAX_OUTPUT_GAIN_CODE)
 }
 
 fn chain_id(

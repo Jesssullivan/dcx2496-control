@@ -30,8 +30,8 @@ use crate::{
         BandField, EQ_COUNT_PARAMETER, EQ_ENABLED_PARAMETER, LIMITER_ENABLED_PARAMETER,
         LINKED_CROSSOVERS, LINKED_LIMITER_OUTPUTS, LinkEvidence, LinkedCrossover,
         MAX_LEVEL_STEP_CODES, OUTPUT_COUNT, OutputField, PACKED_PAYLOAD_START, PEQ_BANDS,
-        ReviewedAddress, UNITY_GAIN_CODE, band_parameter, output_channel, packing_carrier,
-        reviewed_address, routing_rank,
+        ReviewedAddress, UNITY_GAIN_CODE, band_parameter, budgeted_rise, output_channel,
+        packing_carrier, reviewed_address, routing_rank,
     },
     protocol::{
         DUMP0_RESPONSE_LEN, DUMP1_RESPONSE_LEN, DecodedMessage, DeviceId, DirectParameterAction,
@@ -1215,9 +1215,10 @@ impl ApplyPlanV1 {
     /// diff and every durable apply carrier is bound here.
     ///
     /// Level gains (output gain on O1-O4 and the input A-C gains) may fall
-    /// freely but may rise by at most 30 codes (+3 dB) per plan and never to
-    /// above unity (0 dB); and a limiter threshold may rise by at most 30
-    /// codes. A limiter switch may go on or off. These hold for the
+    /// freely and rise freely toward unity (0 dB). Above unity they may rise
+    /// by at most 30 codes (+3 dB) per plan: an output gain never past code
+    /// 180 (+3 dB) and an input gain never past unity. A limiter threshold
+    /// may rise by at most 30 codes. A limiter switch may go on or off. These hold for the
     /// apply direction only: a rollback restores the verified baseline. Any
     /// typed-write-lane action also requires O5 and O6 to read muted.
     ///
@@ -1784,9 +1785,11 @@ fn require_cut_only(actions: &[DirectParameterAction]) -> Result<(), ApplyPlanEr
 /// Refuse an apply that raises a level too far.
 ///
 /// Compared against the immutable baseline (each address is written at most
-/// once per command): a level gain may rise by at most
-/// [`MAX_LEVEL_STEP_CODES`] and never to above unity, and a limiter threshold
-/// may rise by at most [`MAX_LEVEL_STEP_CODES`]. Decreases are always
+/// once per command): a level gain may rise freely toward unity, by at most
+/// [`MAX_LEVEL_STEP_CODES`] above it ([`budgeted_rise`]), and never past its
+/// [`OutputField::level_ceiling_code`] (+3 dB for output gain, unity for an
+/// input gain); a limiter threshold may rise by at most
+/// [`MAX_LEVEL_STEP_CODES`]. Decreases are always
 /// admitted. A limiter switch is not a level and may go off: Legalab ruling
 /// 105, and ruling 108 in Linear TIN-5385 comment `15475103`.
 fn require_protective_levels(
@@ -1800,17 +1803,23 @@ fn require_protective_levels(
         let before = baseline.read_reviewed(address);
         let after = action.value();
         let rising = after > before;
-        let step_limited =
-            address.field.is_level() || address.field == OutputField::LimiterThreshold;
-        if rising && address.field.is_level() && after > UNITY_GAIN_CODE {
-            return Err(ApplyPlanError::LevelAboveUnity {
+        let level = address.field.is_level();
+        if rising && level && after > address.field.level_ceiling_code() {
+            return Err(ApplyPlanError::LevelAboveCeiling {
                 channel: action.channel(),
                 parameter: action.parameter(),
                 before,
                 after,
             });
         }
-        if rising && step_limited && after - before > MAX_LEVEL_STEP_CODES {
+        let spent = if level {
+            budgeted_rise(before, after)
+        } else if address.field == OutputField::LimiterThreshold && rising {
+            after - before
+        } else {
+            0
+        };
+        if spent > MAX_LEVEL_STEP_CODES {
             return Err(ApplyPlanError::LevelStepTooLarge {
                 channel: action.channel(),
                 parameter: action.parameter(),
@@ -2150,19 +2159,21 @@ pub enum ApplyPlanError {
         parameter: u8,
         value: u16,
     },
-    /// A level gain would rise above unity (0 dB).
+    /// A level gain would rise above its ceiling: +3 dB (code 180) for an
+    /// output gain, unity (code 150) for an input gain.
     #[error(
-        "channel {channel} parameter {parameter:#04x} level code {before} -> {after} rises above unity (150); apply never raises a level above 0 dB"
+        "channel {channel} parameter {parameter:#04x} level code {before} -> {after} rises above its ceiling; apply never raises an output gain above +3 dB (180) or an input gain above 0 dB (150)"
     )]
-    LevelAboveUnity {
+    LevelAboveCeiling {
         channel: u8,
         parameter: u8,
         before: u16,
         after: u16,
     },
-    /// A level gain or limiter threshold would rise by more than +3 dB.
+    /// A level gain would rise by more than +3 dB above unity, or a limiter
+    /// threshold by more than +3 dB.
     #[error(
-        "channel {channel} parameter {parameter:#04x} code {before} -> {after} rises by more than 30 codes (+3 dB) in one plan"
+        "channel {channel} parameter {parameter:#04x} code {before} -> {after} rises by more than 30 codes (+3 dB) above unity, or a threshold by more than 30 codes, in one plan"
     )]
     LevelStepTooLarge {
         channel: u8,
