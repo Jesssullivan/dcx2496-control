@@ -129,6 +129,13 @@ impl WritePolicyArgs {
 
 #[derive(Debug, Subcommand)]
 enum WriteCommand {
+    /// Model one captured output band and report the ordinary typed planner's diff without hardware.
+    EqPreview {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        proposal: PathBuf,
+    },
     /// Decode every reviewed typed field of a saved snapshot (read-only).
     Show {
         /// Include the estimated PEQ curve for each captured output.
@@ -710,6 +717,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 fn write(command: WriteCommand) -> Result<(), Box<dyn Error>> {
     match command {
+        WriteCommand::EqPreview { snapshot, proposal } => {
+            write_cli::eq_preview(&snapshot, &proposal)
+        }
         WriteCommand::Show {
             snapshot,
             eq_curves,

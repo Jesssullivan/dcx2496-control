@@ -2009,29 +2009,7 @@ pub fn inspect_outputs(snapshot: &SnapshotV1) -> Result<OutputInspection, TypedW
         .collect();
     let mut peq_db = vec![None; usize::from(OUTPUT_COUNT)];
     let state = decode_state_with(snapshot, |bank| {
-        let mut response = vec![0.0; frequency_hz.len()];
-        for band in bank.bands.iter().filter(|b| bank.eq_enabled && b.active) {
-            let amplitude = 10.0_f64.powf(band.gain_db / 20.0);
-            for (db, hz) in response.iter_mut().zip(&frequency_hz) {
-                let ratio = hz / band.frequency_hz;
-                let magnitude_squared = if band.codes.kind_code == 1 {
-                    let detune = (band.q * (ratio - ratio.recip())).powi(2);
-                    (detune + amplitude) / (detune + amplitude.recip())
-                } else {
-                    let shelf = if band.codes.kind_code == 0 {
-                        ratio
-                    } else {
-                        ratio.recip()
-                    };
-                    let corner = shelf.powi(if band.codes.slope_code == 0 { 2 } else { 4 });
-                    (amplitude + corner) / (amplitude.recip() + corner)
-                };
-                *db += 10.0 * magnitude_squared.log10();
-            }
-        }
-        for db in &mut response {
-            *db = round3(*db);
-        }
+        let response = peq_curve(bank, &frequency_hz);
         peq_db[usize::from(bank.target_output - 1)] = Some(response);
     })?;
     Ok(OutputInspection {
@@ -2040,6 +2018,33 @@ pub fn inspect_outputs(snapshot: &SnapshotV1) -> Result<OutputInspection, TypedW
         frequency_hz,
         peq_db,
     })
+}
+
+pub(crate) fn peq_curve(bank: &peq_bank::PeqBankStateV1, frequency_hz: &[f64]) -> Vec<f64> {
+    let mut response = vec![0.0; frequency_hz.len()];
+    for band in bank.bands.iter().filter(|b| bank.eq_enabled && b.active) {
+        let amplitude = 10.0_f64.powf(band.gain_db / 20.0);
+        for (db, hz) in response.iter_mut().zip(frequency_hz) {
+            let ratio = hz / band.frequency_hz;
+            let magnitude_squared = if band.codes.kind_code == 1 {
+                let detune = (band.q * (ratio - ratio.recip())).powi(2);
+                (detune + amplitude) / (detune + amplitude.recip())
+            } else {
+                let shelf = if band.codes.kind_code == 0 {
+                    ratio
+                } else {
+                    ratio.recip()
+                };
+                let corner = shelf.powi(if band.codes.slope_code == 0 { 2 } else { 4 });
+                (amplitude + corner) / (amplitude.recip() + corner)
+            };
+            *db += 10.0 * magnitude_squared.log10();
+        }
+    }
+    for db in &mut response {
+        *db = round3(*db);
+    }
+    response
 }
 
 /// Device address check for a live carrier.

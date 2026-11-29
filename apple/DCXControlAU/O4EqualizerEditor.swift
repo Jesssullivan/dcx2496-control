@@ -15,7 +15,7 @@ final class O4EqualizerEditor: NSView {
     private let status = NSTextField(wrappingLabelWithString: "")
     var validEdit: ((Bool) -> Void)? { didSet { edit() } }
 
-    init(bank: O4EqualizerBank) {
+    init(bank: O4EqualizerBank, proposal: OutputEQProposal? = nil) {
         self.bank = bank
         super.init(frame: NSRect(x: 0, y: 0, width: 520, height: 318))
         slot.addItems(withTitles: bank.bands.indices.map { "Band " + String($0 + 1) })
@@ -46,6 +46,16 @@ final class O4EqualizerEditor: NSView {
         ])
         status.textColor = .secondaryLabelColor
         selectSlot()
+        if let proposal {
+            slot.selectItem(at: proposal.band - 1)
+            let band = proposal.o4Band
+            frequency.integerValue = Int(band.frequency)
+            gain.integerValue = Int(band.gain)
+            q.integerValue = Int(band.q)
+            kind.selectItem(at: Int(band.kind))
+            slope.selectItem(at: Int(band.slope))
+            edit()
+        }
     }
 
     required init?(coder: NSCoder) { nil }

@@ -374,19 +374,41 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
             panel.messageText = "Captured DCX channels"
             panel.informativeText = "Estimated PEQ magnitude from captured filter settings. Room response, crossover, delay, gain and limiter effects are outside this graph."
             let inspector = OutputInspectionView(snapshot: inspection, selectedLane: selectedLane)
+            if isOperationAvailable(.diffPreview) {
+                inspector.requestPreview = { [weak self] proposal, display in
+                    guard let self, self.configuredTarget == target,
+                          unit.controlState.view().restorationGeneration == context.restorationGeneration else { return }
+                    guard !self.bridgeRequestInFlight, self.isOperationAvailable(.diffPreview) else {
+                        display(nil, "The helper is busy or profile diff preview is unavailable.")
+                        return
+                    }
+                    self.send(.eqPreview(.init(target: target, proposal: proposal)), onError: { display(nil, $0.message) }, readContext: context) { body in
+                        if case let .eqPreview(result) = body { display(result.proposalDiff, nil) }
+                    }
+                }
+            }
             panel.accessoryView = inspector
             panel.addButton(withTitle: "Close")
             panel.addButton(withTitle: "Capture again")
+            let audition = panel.addButton(withTitle: "Open O4 audition…")
+            audition.isEnabled = false
+            inspector.auditionAvailability = { [weak audition] in audition?.isEnabled = $0 }
             panel.beginSheetModal(for: window) { [weak self] choice in
-                guard choice == .alertSecondButtonReturn, let self, dcxAudioUnit === unit,
+                guard let self, dcxAudioUnit === unit,
                       unit.controlState.view().restorationGeneration == context.restorationGeneration,
                       configuredTarget == target else { return }
-                captureOutputInspection(selectedLane: inspector.selectedLane)
+                if choice == .alertSecondButtonReturn {
+                    captureOutputInspection(selectedLane: inspector.selectedLane)
+                } else if choice == .alertThirdButtonReturn, let proposal = inspector.auditionProposal {
+                    openO4Editor(proposal: proposal)
+                }
             }
         }
     }
 
-    @objc private func editO4EQ() {
+    @objc private func editO4EQ() { openO4Editor(proposal: nil) }
+
+    private func openO4Editor(proposal: OutputEQProposal?) {
         guard let unit = dcxAudioUnit, let target = configuredTarget, let window = view.window else { return }
         let state = unit.controlState.view()
         guard !state.recoveryActive, !state.deviceStateUncertain, helperRecovery == nil,
@@ -401,10 +423,22 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 report("O4 has no enabled EQ bands to edit", for: context)
                 return
             }
+            if let proposal {
+                guard proposal.output == 4, proposal.snapshot_digest == result.snapshot.digest else {
+                    report("The O4 baseline changed. Inspect the current channels before auditioning.", for: context)
+                    return
+                }
+                do {
+                    _ = try bank.desiredProfile(slot: proposal.band - 1, proposed: proposal.o4Band)
+                } catch {
+                    report("This proposal is outside the bounded single-band O4 audition policy.", for: context)
+                    return
+                }
+            }
             let panel = NSAlert()
             panel.messageText = "O4 vocal bus EQ"
             panel.informativeText = "Estimated PEQ response. Gray shows the captured bank. The colored line shows your edit."
-            let editor = O4EqualizerEditor(bank: bank)
+            let editor = O4EqualizerEditor(bank: bank, proposal: proposal)
             panel.accessoryView = editor
             let stage = panel.addButton(withTitle: "Stage Edit")
             panel.addButton(withTitle: "Discard")

@@ -5,6 +5,7 @@
 
 pub mod channel_capabilities;
 pub mod discovery;
+pub mod eq_proposal;
 pub mod feedback;
 pub mod layout;
 pub mod meter;
