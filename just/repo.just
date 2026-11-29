@@ -190,7 +190,7 @@ apple-bundle-check: apple-project-generate
       dcx_cargo_bin="$(command -v cargo)"; \
       dcx_rustc_bin="$(command -v rustc)"; \
       DEVELOPER_DIR="$xcode_developer_dir" "$xcode_developer_dir/usr/bin/xcodebuild" -project apple/DCXLogic.xcodeproj -scheme DCXLogicHelper -configuration Debug -derivedDataPath apple/.derived -jobs 1 ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO CC="$xcode_toolchain/clang" CPLUSPLUS="$xcode_toolchain/clang++" LD="$xcode_toolchain/clang" LDPLUSPLUS="$xcode_toolchain/clang++" DCX_CARGO_BIN="$dcx_cargo_bin" DCX_RUSTC_BIN="$dcx_rustc_bin" build
-    /usr/bin/python3 -I -B scripts/check_apple_bundle_links.py apple/.derived/Build/Products/Debug/DCXLogicHelper.app
+    DEVELOPER_DIR="$(unset DEVELOPER_DIR; /usr/bin/xcode-select -p)" /usr/bin/python3 -I -B scripts/check_apple_bundle_links.py apple/.derived/Build/Products/Debug/DCXLogicHelper.app
 
 # Build and verify one arm64 ad-hoc test carrier for helper-absent AU discovery/auval.
 # Its qualification-only entitlements deliberately omit the team-bound App Group
