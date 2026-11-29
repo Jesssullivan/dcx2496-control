@@ -137,7 +137,15 @@ An audition changes gain by up to 3 dB in either direction. Bring a deeper cut
 within 3 dB of unity before moving or reshaping it. The editor preserves the
 other bands, crossover, mute, gain and limiter.
 
-**Apply**, **Readback** and **Rollback** use the existing foreground-helper recovery
-transaction. A changed image retains its recovery lease until the baseline is
-verified. Keeping a changed image as a new approved room baseline requires a
-separate recovery contract. This editor covers an existing enabled O4 band.
+**Apply** uses the foreground helper. **Readback** checks the image and **Undo O4 Edit**
+restores the original baseline through Rollback. **Keep O4 Edit** becomes available after an exact
+readback. Keep rebuilds the one-band plan from the original snapshot, checks
+the apply and inverse digests and reads the full device again. A mismatch
+retains the recovery lease. A match archives the desired profile, both snapshot
+identities and the inverse plan digest before the helper releases the lease.
+
+The helper stores each kept edit in its private plan directory under
+`kept-o4-<transaction hex>-<receipt hash>.json`. The original snapshot and
+inverse carrier retain their digest-addressed files. The project can recover
+a lost Keep reply from Helper Status. Keep records one audition. Room approval
+continues to use the separately reviewed room expectation.

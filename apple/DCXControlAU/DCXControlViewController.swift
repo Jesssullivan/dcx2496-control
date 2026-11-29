@@ -23,6 +23,7 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
     )
     private var stageNotchButton: NSButton?
     private var editO4Button: NSButton?
+    private var keepO4Button: NSButton?
     /// Read-only capture taken while nothing is staged, with the recall
     /// generation it belongs to. Once a profile is staged, the model's current
     /// snapshot (updated by capture, Apply readback, rollback, and recovery)
@@ -139,12 +140,14 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         preparation.spacing = 8
         let editO4 = button("Edit O4 Vocal EQ…", action: #selector(editO4EQ))
         editO4Button = editO4
-        let mutation = NSStackView(views: [editO4, apply, readback, rollback])
+        let keepO4 = button("Keep O4 Edit", action: #selector(keepO4EQ))
+        keepO4Button = keepO4
+        let mutation = NSStackView(views: [editO4, apply, readback, keepO4, rollback])
         mutation.orientation = .horizontal
         mutation.spacing = 8
         actionButtons = [
             refresh, identify, stage, snapshot, preview, apply, readback, rollback,
-            planNotches, stageNotches, editO4,
+            planNotches, stageNotches, editO4, keepO4,
         ]
         capabilityButtons = [
             .helperStatus: refresh,
@@ -263,11 +266,11 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                     ? "Helper reachable; mutation recovery \(recovery.transactionID) is pinned"
                     : "Helper is not foreground; mutation recovery remains pinned")
             } else if acceptedCompletion {
-                report("Helper terminal proof matched the local transaction; exact baseline recovery is complete")
+                report(status.completion?.keptProfile == nil ? "Recovery complete. Original baseline verified." : "O4 edit kept. Desired image verified and original rollback archived.")
             } else if rejectedCompletion {
                 report("Helper terminal proof does not match the local recovery transaction")
             } else if let completion = status.completion {
-                report("Helper retained exact-baseline completion \(completion.transactionID)")
+                report(completion.keptProfile == nil ? "Original baseline verified: \(completion.transactionID)" : "Kept O4 audition: \(completion.transactionID)")
             } else {
                 report(status.foreground
                     ? "Helper reachable; \(status.capabilities.count) capability entries"
@@ -727,7 +730,11 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         return "logic-" + formatter.string(from: date)
     }
 
-    @objc private func readback() {
+    @objc private func readback() { performReadback(keepO4: false) }
+
+    @objc private func keepO4EQ() { performReadback(keepO4: true) }
+
+    private func performReadback(keepO4: Bool) {
         do {
             let state = dcxAudioUnit?.controlState.view()
             let request: ReadbackRequest
@@ -740,11 +747,11 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 request = try ReadbackRequest(
                     target: project.target,
                     transactionID: transactionID,
-                    expectedDesiredDigest: diff.desiredSnapshotDigest
+                    expectedDesiredDigest: diff.desiredSnapshotDigest, keepO4Audition: keepO4 ? true : nil
                 )
                 baselineDigest = baseline.digest
                 updatesLocalState = true
-            } else if let recovery = helperRecovery {
+            } else if let recovery = helperRecovery, !keepO4 {
                 request = try ReadbackRequest(
                     target: recovery.target,
                     transactionID: recovery.transactionID,
@@ -758,6 +765,12 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
             }
             send(.readback(request)) { [weak self] body in
                 guard case let .readback(result) = body else { return }
+                if keepO4 {
+                    // Only durable terminal proof clears the local transaction,
+                    // including after a lost response or a helper restart.
+                    self?.helperStatus()
+                    return
+                }
                 do {
                     if updatesLocalState {
                         try self?.dcxAudioUnit?.performControlStateMutation {
@@ -1087,6 +1100,12 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 && !recoveryActive
                 && configuredTarget != nil
         }
+        let activeAudition = localRecoveryActive && state?.projectState?.desired.profileID == O4EqualizerBank.profileID
+        capabilityButtons[.rollback]?.title = activeAudition ? "Undo O4 Edit" : "Rollback"
+        keepO4Button?.isHidden = !activeAudition
+        keepO4Button?.isEnabled = !bridgeRequestInFlight && !helperRecoveryUnavailable
+            && recoveryAuthorityMatches && isOperationAvailable(.readback)
+            && state?.deviceStateUncertain == false && state?.currentSnapshot?.digest == state?.diff?.desiredSnapshotDigest
         editO4Button?.isEnabled = !bridgeRequestInFlight && !recoveryActive && isOperationAvailable(.snapshotCapture)
         stageNotchButton?.isEnabled = !bridgeRequestInFlight
             && !recoveryActive

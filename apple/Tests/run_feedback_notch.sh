@@ -38,4 +38,4 @@ if [[ ! -x "$swift_binary" ]]; then
 fi
 exec /usr/bin/env -u SDKROOT DEVELOPER_DIR="$xcode_developer_dir" DCX_TEST_DCXCTL="$dcxctl" \
   "$swift_binary" test --package-path "$package_path" --scratch-path "$owned_root/swift-build" \
-  --jobs 1 --filter 'FeedbackNotch|DCXControlNotchState|BridgeResponseBinding|O4Equalizer|O4BankInspection'
+  --jobs 1 --filter 'FeedbackNotch|DCXControlNotchState|BridgeResponseBinding|O4Equalizer|O4BankInspection|O4Keep'

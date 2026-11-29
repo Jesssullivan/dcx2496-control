@@ -66,7 +66,10 @@ public struct ReadbackRequest: Codable, Equatable, Sendable {
     public let transactionID: String
     public let expectedDesiredDigest: String
 
-    public init(target: DCXTargetReference, transactionID: String, expectedDesiredDigest: String) throws {
+    public let keepO4Audition: Bool?
+
+    public init(target: DCXTargetReference, transactionID: String, expectedDesiredDigest: String, keepO4Audition: Bool? = nil) throws {
+        self.keepO4Audition = keepO4Audition
         guard !transactionID.isEmpty, transactionID.utf8.count <= 128 else {
             throw BridgeValidationError.invalidApplyBinding
         }
@@ -303,7 +306,9 @@ public struct HelperRecoveryCompletionStatusV1: Codable, Equatable, Sendable {
     public let transactionID: String
     public let target: DCXTargetReference
     public let baseline: SnapshotV1
-    public let verifiedBaseline: SnapshotV1
+    public let verifiedBaseline: SnapshotV1?
+    public let verifiedDesired: SnapshotV1?
+    public let keptProfile: DesiredProfileV2?
     public let desiredSnapshotDigest: String
     public let rollbackPlanDigest: String
 
@@ -311,7 +316,9 @@ public struct HelperRecoveryCompletionStatusV1: Codable, Equatable, Sendable {
         transactionID: String,
         target: DCXTargetReference,
         baseline: SnapshotV1,
-        verifiedBaseline: SnapshotV1,
+        verifiedBaseline: SnapshotV1?,
+        verifiedDesired: SnapshotV1? = nil,
+        keptProfile: DesiredProfileV2? = nil,
         desiredSnapshotDigest: String,
         rollbackPlanDigest: String
     ) {
@@ -319,6 +326,8 @@ public struct HelperRecoveryCompletionStatusV1: Codable, Equatable, Sendable {
         self.target = target
         self.baseline = baseline
         self.verifiedBaseline = verifiedBaseline
+        self.verifiedDesired = verifiedDesired
+        self.keptProfile = keptProfile
         self.desiredSnapshotDigest = desiredSnapshotDigest
         self.rollbackPlanDigest = rollbackPlanDigest
     }
@@ -327,12 +336,21 @@ public struct HelperRecoveryCompletionStatusV1: Codable, Equatable, Sendable {
         try BridgeDigest.validate(transactionID)
         try target.validate()
         try baseline.validate()
-        try verifiedBaseline.validate()
+        try verifiedBaseline?.validate()
+        try verifiedDesired?.validate()
         try BridgeDigest.validate(desiredSnapshotDigest)
         try BridgeDigest.validate(rollbackPlanDigest)
-        guard baseline.target == target,
-              verifiedBaseline.target == target,
-              verifiedBaseline.digest == baseline.digest else {
+        guard baseline.target == target else { throw BridgeMessageError.invalidResponse }
+        switch (verifiedBaseline, verifiedDesired, keptProfile) {
+        case let (restored?, nil, nil):
+            guard restored.target == target, restored.digest == baseline.digest else { throw BridgeMessageError.invalidResponse }
+        case let (nil, kept?, profile?):
+            try profile.validate()
+            guard kept.target == target, kept.digest == desiredSnapshotDigest, kept.digest != baseline.digest,
+                  profile.profileID == O4EqualizerBank.profileID, profile.revision == baseline.digest else {
+                throw BridgeMessageError.invalidResponse
+            }
+        default:
             throw BridgeMessageError.invalidResponse
         }
     }

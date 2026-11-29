@@ -446,6 +446,9 @@
         },
         "expectedDesiredDigest": {
           "$ref": "#/$defs/digest"
+        },
+        "keepO4Audition": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -860,7 +863,6 @@
         "transactionID",
         "target",
         "baseline",
-        "verifiedBaseline",
         "desiredSnapshotDigest",
         "rollbackPlanDigest"
       ],
@@ -882,9 +884,47 @@
         },
         "rollbackPlanDigest": {
           "$ref": "#/$defs/digest"
+        },
+        "verifiedDesired": {
+          "$ref": "#/$defs/snapshot"
+        },
+        "keptProfile": {
+          "$ref": "#/$defs/desiredProfileV2"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "verifiedBaseline"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "verifiedDesired"
+                ]
+              },
+              {
+                "required": [
+                  "keptProfile"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "verifiedDesired",
+            "keptProfile"
+          ],
+          "not": {
+            "required": [
+              "verifiedBaseline"
+            ]
+          }
+        }
+      ]
     },
     "identitySearchResponse": {
       "type": "object",

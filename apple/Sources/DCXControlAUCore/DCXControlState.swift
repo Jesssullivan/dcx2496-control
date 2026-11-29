@@ -448,11 +448,11 @@ public final class DCXControlState: @unchecked Sendable {
               completion.baseline.digest == currentDiff.baselineSnapshotDigest,
               completion.desiredSnapshotDigest == currentDiff.desiredSnapshotDigest,
               completion.rollbackPlanDigest == currentDiff.rollbackPlanDigest,
-              completion.verifiedBaseline.target == projectState.target,
-              completion.verifiedBaseline.digest == rollbackBaseline.digest else {
+              completion.keptProfile == nil || completion.keptProfile?.digest == projectState.desired.digest,
+              let observed = completion.verifiedDesired ?? completion.verifiedBaseline else {
             throw DCXControlStateError.invalidTransactionBinding
         }
-        currentSnapshot = completion.verifiedBaseline
+        currentSnapshot = observed
         self.currentDiff = nil
         lastTransactionID = nil
         self.rollbackBaseline = nil
