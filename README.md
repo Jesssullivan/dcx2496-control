@@ -253,6 +253,15 @@ dcxctl write plan --snapshot snapshot.json --plan changes.json > tx.json
 dcxctl write verify --plan apply-plan.json --readback readback.json
 ```
 
+### Channel controls
+
+Run `dcxctl profile capabilities` to list the reviewed controls on every DCX
+input and output. Add `--lane O4` for the shared vocal bus or `--lane C` for
+its input. The AU **Channel controls** menu reads the same catalog offline.
+The output lists crossover links with the evidence for each direction.
+A capability describes the protocol layout. Use a captured snapshot to
+inspect the current state and review a plan before changing it.
+
 ### Output profile chains
 
 `dcxctl profile plan` takes a Legalab `DcxOutputProfileV1`

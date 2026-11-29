@@ -3,6 +3,7 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 package(default_visibility = ["//visibility:public"])
 
 exports_files([
+    "DCXControlAU/channel-capabilities.json",
     "Package.swift",
     "Tests/DCXLogicHelperCoreTests/Fixtures/feedback/SYNTHETIC-o4-measurement.json",
     "project.yml",
@@ -215,6 +216,7 @@ filegroup(
         "//:apple_packaging_tools",
     ] + glob([
         "DCXControlAU/*.entitlements",
+        "DCXControlAU/*.json",
         "DCXControlAU/*.plist",
         "DCXControlAU/*.swift",
         "DCXLogicHelper/*.entitlements",

@@ -161,8 +161,11 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         ]
         localActionButtons = [stage]
 
+        let heading = NSStackView(views: [title, ChannelCapabilityMenu.make(bundle: Bundle(for: Self.self))])
+        heading.orientation = .horizontal
+        heading.spacing = 12
         let stack = NSStackView(views: [
-            title,
+            heading,
             statusLabel,
             identityLabel,
             currentLabel,
