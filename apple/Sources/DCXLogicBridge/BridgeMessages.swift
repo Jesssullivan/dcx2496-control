@@ -33,7 +33,11 @@ public struct IdentitySearchRequest: Codable, Equatable, Sendable {
 
 public struct SnapshotCaptureRequest: Codable, Equatable, Sendable {
     public let target: DCXTargetReference
-    public init(target: DCXTargetReference) { self.target = target }
+    public let includeO4EQ: Bool?
+    public init(target: DCXTargetReference, includeO4EQ: Bool? = nil) {
+        self.target = target
+        self.includeO4EQ = includeO4EQ
+    }
 }
 
 public struct DiffPreviewRequest: Codable, Equatable, Sendable {
@@ -386,7 +390,9 @@ public struct IdentitySearchResponse: Codable, Equatable, Sendable {
 public struct SnapshotCaptureResponse: Codable, Equatable, Sendable {
     public let snapshot: SnapshotV1
     public let receipt: CommandReceiptV1
-    public init(snapshot: SnapshotV1, receipt: CommandReceiptV1) {
+    public let o4EQ: O4EqualizerBank?
+    public init(snapshot: SnapshotV1, receipt: CommandReceiptV1, o4EQ: O4EqualizerBank? = nil) {
+        self.o4EQ = o4EQ
         self.snapshot = snapshot
         self.receipt = receipt
     }
@@ -676,7 +682,9 @@ public struct BridgeResponse: Codable, Equatable, Sendable {
                 throw BridgeMessageError.invalidResponse
             }
         case let (.snapshotCapture(sent), .snapshotCapture(received)):
-            guard received.snapshot.target == sent.target else { throw BridgeMessageError.invalidResponse }
+            guard received.snapshot.target == sent.target,
+                  (received.o4EQ != nil) == (sent.includeO4EQ == true) else { throw BridgeMessageError.invalidResponse }
+            try received.o4EQ?.validate(for: received.snapshot.digest)
         case let (.diffPreview(sent), .diffPreview(received)):
             guard received.diff.baselineSnapshotDigest == sent.baseline.digest,
                   (try? received.diff.validate(against: sent.desired)) != nil else {

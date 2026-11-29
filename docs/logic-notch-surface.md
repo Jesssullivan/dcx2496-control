@@ -121,3 +121,23 @@ accepts either v1 or v2 desired-profile files.
   ring-out and blank snapshot and requires identical output.
 
 Every fixture is synthetic. None is a measurement of any room or device.
+
+## O4 vocal bus EQ
+
+Use **Edit O4 Vocal EQ** to capture a complete snapshot. The helper asks its bundled
+`dcxctl feedback inspect` to decode the active O4 bands from that saved image.
+The AU displays the captured and proposed PEQ responses and the frequency, gain
+and Q represented by the selected codes. Both curves are filter models. A room
+measurement requires a separate capture with a microphone.
+
+Select one active band, adjust its bell or shelf and choose **Stage Edit** to
+preview the diff. Dragging the sliders changes the local model. **Discard**
+drops the draft. Staging binds the proposed fields to that snapshot digest.
+An audition changes gain by up to 3 dB in either direction. Bring a deeper cut
+within 3 dB of unity before moving or reshaping it. The editor preserves the
+other bands, crossover, mute, gain and limiter.
+
+**Apply**, **Readback** and **Rollback** use the existing foreground-helper recovery
+transaction. A changed image retains its recovery lease until the baseline is
+verified. Keeping a changed image as a new approved room baseline requires a
+separate recovery contract. This editor covers an existing enabled O4 band.

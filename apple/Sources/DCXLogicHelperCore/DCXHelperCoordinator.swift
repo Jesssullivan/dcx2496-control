@@ -638,7 +638,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                     error: failure
                 )
             }
-            let response = try decode(request: request, result: result)
+            let response = try decode(request: request, result: result, configuration: configuration)
             try finishMutation(request, response: response)
             return response
         } catch DCXCTLRunnerError.timedOut {
@@ -1133,7 +1133,8 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
 
     private func decode(
         request: BridgeRequest,
-        result: DCXCTLProcessResult
+        result: DCXCTLProcessResult,
+        configuration: HelperConfigurationV1
     ) throws -> BridgeResponse {
         let decoder = BridgeJSONCodec.decoder()
         let receipt = result.receipt(for: request.operation)
@@ -1163,7 +1164,20 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                 target: value.target,
                 validSearchResponses: 10
             )
-            body = .snapshotCapture(.init(snapshot: snapshot, receipt: receipt))
+            let bank: O4EqualizerBank?
+            if value.includeO4EQ == true {
+                let (url, _) = try snapshotStore.load(digest: snapshot.digest, expectedDevice: value.target.expectedDeviceAddress)
+                let inspect = try runner.run(.init(operation: .snapshotCapture,
+                    executableURL: try runner.resolveExecutable(for: configuration),
+                    arguments: ["feedback", "inspect", "--snapshot", url.path, "--target-output", "4"]),
+                    timeoutSeconds: min(configuration.childTimeoutSeconds, Self.offlineStepTimeoutSeconds),
+                    mutationLock: nil)
+                guard inspect.terminationStatus == 0 else { throw ChildResponseError.bindingMismatch }
+                bank = try decoder.decode(O4BankInspection.self, from: inspect.stdout).bank(for: snapshot.digest)
+            } else {
+                bank = nil
+            }
+            body = .snapshotCapture(.init(snapshot: snapshot, receipt: receipt, o4EQ: bank))
         case let .diffPreview(value):
             let output = try decoder.decode(DiffCommandOutput.self, from: result.stdout)
             guard output.baselineSnapshotDigest == value.baseline.digest,

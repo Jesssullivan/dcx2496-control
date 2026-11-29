@@ -47,7 +47,10 @@ public struct StagedProjectStateV1: Codable, Equatable, Sendable {
     /// A staged notch plan is valid only against the snapshot it was planned
     /// from; previewing it against any other baseline requires replanning.
     public func admitsBaseline(_ digest: String) -> Bool {
-        notchPlan.map { $0.baselineSnapshotDigest == digest } ?? true
+        if case let .v2(profile) = desired, profile.profileID == O4EqualizerBank.profileID {
+            return profile.revision == digest
+        }
+        return notchPlan.map { $0.baselineSnapshotDigest == digest } ?? true
     }
 }
 

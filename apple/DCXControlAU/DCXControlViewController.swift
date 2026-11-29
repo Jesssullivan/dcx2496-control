@@ -22,6 +22,7 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         action: nil
     )
     private var stageNotchButton: NSButton?
+    private var editO4Button: NSButton?
     /// Read-only capture taken while nothing is staged, with the recall
     /// generation it belongs to. Once a profile is staged, the model's current
     /// snapshot (updated by capture, Apply readback, rollback, and recovery)
@@ -136,12 +137,14 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         let preparation = NSStackView(views: [refresh, identify, stage, snapshot, preview])
         preparation.orientation = .horizontal
         preparation.spacing = 8
-        let mutation = NSStackView(views: [apply, readback, rollback])
+        let editO4 = button("Edit O4 Vocal EQ…", action: #selector(editO4EQ))
+        editO4Button = editO4
+        let mutation = NSStackView(views: [editO4, apply, readback, rollback])
         mutation.orientation = .horizontal
         mutation.spacing = 8
         actionButtons = [
             refresh, identify, stage, snapshot, preview, apply, readback, rollback,
-            planNotches, stageNotches,
+            planNotches, stageNotches, editO4,
         ]
         capabilityButtons = [
             .helperStatus: refresh,
@@ -339,6 +342,55 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 self?.refreshLabels()
             } catch {
                 self?.report("Selected file is not a valid bounded desired profile")
+            }
+        }
+    }
+
+    @objc private func editO4EQ() {
+        guard let unit = dcxAudioUnit, let target = configuredTarget, let window = view.window else { return }
+        let state = unit.controlState.view()
+        guard !state.recoveryActive, !state.deviceStateUncertain, helperRecovery == nil,
+              state.projectState == nil || state.projectState?.target == target else {
+            report("Resolve the current transaction and target before editing O4")
+            return
+        }
+        let context = ReadResponseContext(audioUnit: unit, restorationGeneration: state.restorationGeneration)
+        send(.snapshotCapture(.init(target: target, includeO4EQ: true)), readContext: context) { [weak self] body in
+            guard let self, case let .snapshotCapture(result) = body, let bank = result.o4EQ else { return }
+            guard bank.enabled, !bank.bands.isEmpty else {
+                report("O4 has no enabled EQ bands to edit", for: context)
+                return
+            }
+            let panel = NSAlert()
+            panel.messageText = "O4 vocal bus EQ"
+            panel.informativeText = "Estimated PEQ response. Gray shows the captured bank. The colored line shows your edit."
+            let editor = O4EqualizerEditor(bank: bank)
+            panel.accessoryView = editor
+            let stage = panel.addButton(withTitle: "Stage Edit")
+            panel.addButton(withTitle: "Discard")
+            editor.validEdit = { [weak stage] valid in stage?.isEnabled = valid }
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard response == .alertFirstButtonReturn, let self else { return }
+                let current = unit.controlState.view()
+                guard dcxAudioUnit === unit, current.restorationGeneration == context.restorationGeneration,
+                      current.projectState == state.projectState, current.currentSnapshot == state.currentSnapshot,
+                      !current.recoveryActive, !current.deviceStateUncertain, !bridgeRequestInFlight,
+                      helperRecovery == nil, !helperRecoveryUnavailable, configuredTarget == target else {
+                    report("The target or project changed. Capture O4 again.")
+                    return
+                }
+                do {
+                    let desired = try editor.desiredProfile()
+                    let project = StagedProjectStateV1(target: target, desired: .v2(desired))
+                    try unit.performControlStateMutation { try $0.stage(project, baseline: result.snapshot) }
+                    pendingNotchPlan = nil
+                    refreshLabels()
+                    previewDiff()
+                } catch BridgeValidationError.invalidProfile(let reason) {
+                    report(reason)
+                } catch {
+                    report("O4 staging failed. Capture O4 again.")
+                }
             }
         }
     }
@@ -1035,6 +1087,7 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 && !recoveryActive
                 && configuredTarget != nil
         }
+        editO4Button?.isEnabled = !bridgeRequestInFlight && !recoveryActive && isOperationAvailable(.snapshotCapture)
         stageNotchButton?.isEnabled = !bridgeRequestInFlight
             && !recoveryActive
             && validPendingNotchPlan(state) != nil
