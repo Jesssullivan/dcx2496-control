@@ -396,12 +396,13 @@ apple-team-signed-bundle: apple-project-generate
       [[ "$signer_label" == *"($team_id)" ]]
     fi
     xcode_developer_dir="$(unset DEVELOPER_DIR; /usr/bin/xcode-select -p)"
+    export DEVELOPER_DIR="$xcode_developer_dir"
     xcode_toolchain="$xcode_developer_dir/Toolchains/XcodeDefault.xctoolchain/usr/bin"
     dcx_cargo_bin="$(command -v cargo)"
     dcx_rustc_bin="$(command -v rustc)"
     derived_data="apple/.derived-team-signed"
     archive_path="$derived_data/DCXLogicHelper.xcarchive"
-    DEVELOPER_DIR="$xcode_developer_dir" "$xcode_developer_dir/usr/bin/xcodebuild" \
+    "$xcode_developer_dir/usr/bin/xcodebuild" \
       -project apple/DCXLogic.xcodeproj \
       -scheme DCXLogicHelper \
       -configuration Release \
