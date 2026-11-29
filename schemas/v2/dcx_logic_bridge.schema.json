@@ -390,6 +390,9 @@
         },
         "includeO4EQ": {
           "type": "boolean"
+        },
+        "includeOutputInspection": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -957,6 +960,9 @@
         },
         "o4EQ": {
           "$ref": "#/$defs/o4EQ"
+        },
+        "outputInspection": {
+          "$ref": "#/$defs/outputInspection"
         }
       },
       "additionalProperties": false
@@ -2598,6 +2604,101 @@
           }
         }
       },
+      "additionalProperties": false
+    },
+    "outputInspection": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "const": "dcx.output-inspection/v1"
+        },
+        "state": {
+          "type": "object",
+          "properties": {
+            "schema": {
+              "const": "dcx.typed-state/v1"
+            },
+            "snapshot_digest": {
+              "$ref": "#/$defs/digest"
+            },
+            "evidence_class": {
+              "type": "string"
+            },
+            "outputs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "output": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 6
+                  },
+                  "fields": {
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "output",
+                  "fields"
+                ],
+                "additionalProperties": false
+              },
+              "minItems": 6,
+              "maxItems": 6
+            },
+            "inputs": {
+              "type": "object"
+            }
+          },
+          "required": [
+            "schema",
+            "snapshot_digest",
+            "evidence_class",
+            "outputs",
+            "inputs"
+          ],
+          "additionalProperties": false
+        },
+        "frequency_hz": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 20,
+            "maximum": 20480
+          },
+          "minItems": 321,
+          "maxItems": 321
+        },
+        "peq_db": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "array",
+                "items": {
+                  "type": "number",
+                  "minimum": -135,
+                  "maximum": 135
+                },
+                "minItems": 321,
+                "maxItems": 321
+              }
+            ]
+          },
+          "minItems": 6,
+          "maxItems": 6
+        }
+      },
+      "required": [
+        "schema",
+        "state",
+        "frequency_hz",
+        "peq_db"
+      ],
       "additionalProperties": false
     }
   }

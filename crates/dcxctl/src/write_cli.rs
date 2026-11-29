@@ -65,12 +65,19 @@ fn load_apply_plan(path: &Path) -> Result<ApplyPlanV1, Box<dyn Error>> {
     )?)?)
 }
 
-pub fn show(snapshot: &Path) -> Result<(), Box<dyn Error>> {
+pub fn show(snapshot: &Path, eq_curves: bool) -> Result<(), Box<dyn Error>> {
     let snapshot = load_snapshot(snapshot, "control snapshot")?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&decode_typed_state(&snapshot)?)?
-    );
+    if eq_curves {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&dcx_core::typed_write::inspect_outputs(&snapshot)?)?
+        );
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&decode_typed_state(&snapshot)?)?
+        );
+    }
     Ok(())
 }
 

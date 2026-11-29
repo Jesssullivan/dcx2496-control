@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Helper build 17, version 0.1.16, displays the captured DCX output banks and
+  their predicted EQ curves. Crossover, delay and limiter values accompany
+  each reviewed output (TIN-5385).
+
 - Helper build 16, version 0.1.15, adds the O4 vocal EQ editor to the Logic AU.
   It stages one bell or shelf against a fresh capture and retains the original
   rollback when the operator keeps a verified edit (TIN-5385).
