@@ -914,3 +914,102 @@ fn declared_preset_files_bind_the_approved_and_planned_images() {
         .is_err()
     );
 }
+
+#[test]
+fn rehearsal_comparison_releases_only_the_eight_vocal_gains_in_bounded_steps() {
+    use dcx_core::{
+        DirectParameterAction,
+        output_profile::{VocalPeqTarget, preview_vocal_peq},
+    };
+    let states = replay();
+    let source = &states.last().unwrap().1;
+    let room = serde_json::to_vec(&preset_expectation(source)).unwrap();
+    let room_view = preview_vocal_peq(source, &room, VocalPeqTarget::Room).unwrap();
+    assert_eq!(room_view.qualification, "approved-room-reference");
+    assert!(room_view.steps.is_empty());
+    assert_eq!(room_view.predicted_snapshot_digest, source.digest());
+    let neutral = preview_vocal_peq(source, &room, VocalPeqTarget::Neutral).unwrap();
+    assert!(neutral.dry_run);
+    assert_eq!(neutral.qualification, "rehearsal-comparison-unqualified");
+    assert_eq!(neutral.baseline_snapshot_digest, source.digest());
+    assert_eq!(neutral.source_expectation_digest, profile_digest(&room));
+    let mut gains = [-120, -150, -60, -90, -120, -50, -50, -60];
+    for step in &neutral.steps {
+        let mut rise = 0;
+        for delta in step {
+            let slot = usize::from(delta.band - 1);
+            assert_eq!(delta.from_db_tenths, gains[slot]);
+            assert!(delta.to_db_tenths > delta.from_db_tenths && delta.to_db_tenths <= 0);
+            rise += delta.to_db_tenths - delta.from_db_tenths;
+            gains[slot] = delta.to_db_tenths;
+        }
+        assert!((1..=30).contains(&rise));
+    }
+    assert_eq!(gains, [0; 8]);
+    // Compare full image digests with an independent projection of exactly
+    // the eight admitted addresses. Includes other outputs and opaque bytes.
+    let gains_only: Vec<_> = (1..=8)
+        .map(|band| {
+            DirectParameterAction::new(
+                output_channel(4),
+                band_parameter(band, BandField::Gain),
+                150,
+            )
+            .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        source.project_direct_actions(&gains_only).unwrap().digest(),
+        neutral.predicted_snapshot_digest
+    );
+    assert!(
+        preview_vocal_peq(source, &room, VocalPeqTarget::Room)
+            .unwrap()
+            .steps
+            .is_empty()
+    );
+}
+
+#[test]
+fn rehearsal_comparison_refuses_drift_wrong_room_and_unapproved_expectations() {
+    use dcx_core::output_profile::{VocalPeqTarget, preview_vocal_peq};
+    let states = replay();
+    let source = &states.last().unwrap().1;
+    let original = preset_expectation(source);
+    let compare = |value| {
+        preview_vocal_peq(
+            source,
+            &serde_json::to_vec(&value).unwrap(),
+            VocalPeqTarget::Neutral,
+        )
+    };
+    for (key, replacement) in [
+        ("approved", serde_json::json!(false)),
+        ("presetId", serde_json::json!("jbl-protected")),
+        ("snapshotDigest", serde_json::json!(states[0].1.digest())),
+        (
+            "outputMutes",
+            serde_json::json!([true, true, true, false, false, true]),
+        ),
+    ] {
+        let mut changed = original.clone();
+        changed[key] = replacement;
+        assert!(compare(changed).is_err(), "{key}");
+    }
+    let drift = source
+        .project_direct_actions(&[dcx_core::DirectParameterAction::new(
+            output_channel(2),
+            MUTE_PARAMETER,
+            0,
+        )
+        .unwrap()])
+        .unwrap();
+    assert!(
+        preview_vocal_peq(
+            &drift,
+            &serde_json::to_vec(&original).unwrap(),
+            VocalPeqTarget::Neutral
+        )
+        .is_err()
+    );
+}

@@ -88,6 +88,32 @@ pub fn verify(profile: &Path, snapshot: &Path) -> Result<bool, Box<dyn Error>> {
     Ok(verification.matches())
 }
 
+/// Print only offline, band-level differences. No serial or apply arguments.
+pub fn compare_vocal(
+    expectation: &Path,
+    snapshot: &Path,
+    target: crate::VocalPeqChoice,
+) -> Result<(), Box<dyn Error>> {
+    use dcx_core::output_profile::VocalPeqTarget;
+    let target = match target {
+        crate::VocalPeqChoice::Room => VocalPeqTarget::Room,
+        crate::VocalPeqChoice::Neutral => VocalPeqTarget::Neutral,
+    };
+    let bytes = read_bounded(
+        expectation,
+        dcx_core::room_verification::MAX_ROOM_EXPECTATION_BYTES,
+        "room expectation",
+    )?;
+    let source = SnapshotV1::from_json(&read_bounded(
+        snapshot,
+        MAX_SNAPSHOT_BYTES,
+        "control snapshot",
+    )?)?;
+    let report = dcx_core::output_profile::preview_vocal_peq(&source, &bytes, target)?;
+    println!("{}", serde_json::to_string_pretty(&report)?);
+    Ok(())
+}
+
 /// Compare a complete approved image and its reviewed profiles. Opens no device.
 pub fn verify_room(expectation: &Path, snapshot: &Path) -> Result<bool, Box<dyn Error>> {
     let bytes = read_bounded(

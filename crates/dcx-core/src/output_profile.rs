@@ -1248,60 +1248,7 @@ pub fn plan_profile_chain(
     {
         return Err(OutputProfileError::LowPassProtection(output));
     }
-    let budget = step_codes(&policy);
-    let mut steps: Vec<ProfileChainStepV1> = Vec::new();
-    let mut state_snapshot = baseline.clone();
-    loop {
-        let state = OutputState::read(&state_snapshot, output)?;
-        if state.reached(&target) {
-            break;
-        }
-        if steps.len() == MAX_CHAIN_STEPS {
-            return Err(OutputProfileError::TooManySteps(MAX_CHAIN_STEPS));
-        }
-        let mut selection = Selection {
-            output,
-            max_actions: policy.max_actions,
-            budget,
-            actions: 0,
-            rise: 0,
-            changes: Vec::new(),
-        };
-        select_step(&state, &target, &mut selection);
-        if selection.changes.is_empty() {
-            return Err(OutputProfileError::Stuck {
-                step: steps.len() + 1,
-                max_actions: policy.max_actions,
-            });
-        }
-        let write_plan = WritePlanV1 {
-            schema: WRITE_PLAN_SCHEMA.to_owned(),
-            device_id: baseline.device().get(),
-            allow_routing: false,
-            allow_unmute: false,
-            allow_protection_change: policy.allow_protection_change,
-            changes: selection.changes,
-        };
-        let transaction = plan_writes(&state_snapshot, &write_plan, &policy)?;
-        if transaction.writes.is_empty() {
-            return Err(OutputProfileError::Stuck {
-                step: steps.len() + 1,
-                max_actions: policy.max_actions,
-            });
-        }
-        let next = transaction.apply_plan.desired().clone();
-        let after = OutputState::read(&next, output)?;
-        steps.push(ProfileChainStepV1 {
-            step: steps.len() + 1,
-            baseline_snapshot_digest: state_snapshot.digest().to_owned(),
-            predicted_snapshot_digest: next.digest().to_owned(),
-            rise_db: f64::from(rise_codes(&state, &after)) / 10.0,
-            rollback_rise_db: f64::from(rise_codes(&after, &state)) / 10.0,
-            write_plan,
-            transaction,
-        });
-        state_snapshot = next;
-    }
+    let (steps, state_snapshot) = plan_target_steps(baseline, output, &target, &policy)?;
     let final_verification = verify_profile(&state_snapshot, profile, profile_digest)?;
     if !final_verification.matches_holding_mute(held_muted) {
         return Err(OutputProfileError::FinalDrift(final_verification.drift));
@@ -1333,6 +1280,203 @@ pub fn plan_profile_chain(
         },
         steps,
         final_verification,
+    })
+}
+
+fn plan_target_steps(
+    baseline: &SnapshotV1,
+    output: u8,
+    target: &Target,
+    policy: &WritePolicyV1,
+) -> Result<(Vec<ProfileChainStepV1>, SnapshotV1), OutputProfileError> {
+    let budget = step_codes(policy);
+    let mut steps: Vec<ProfileChainStepV1> = Vec::new();
+    let mut state_snapshot = baseline.clone();
+    loop {
+        let state = OutputState::read(&state_snapshot, output)?;
+        if state.reached(target) {
+            break;
+        }
+        if steps.len() == MAX_CHAIN_STEPS {
+            return Err(OutputProfileError::TooManySteps(MAX_CHAIN_STEPS));
+        }
+        let mut selection = Selection {
+            output,
+            max_actions: policy.max_actions,
+            budget,
+            actions: 0,
+            rise: 0,
+            changes: Vec::new(),
+        };
+        select_step(&state, target, &mut selection);
+        if selection.changes.is_empty() {
+            return Err(OutputProfileError::Stuck {
+                step: steps.len() + 1,
+                max_actions: policy.max_actions,
+            });
+        }
+        let write_plan = WritePlanV1 {
+            schema: WRITE_PLAN_SCHEMA.to_owned(),
+            device_id: baseline.device().get(),
+            allow_routing: false,
+            allow_unmute: false,
+            allow_protection_change: policy.allow_protection_change,
+            changes: selection.changes,
+        };
+        let transaction = plan_writes(&state_snapshot, &write_plan, policy)?;
+        if transaction.writes.is_empty() {
+            return Err(OutputProfileError::Stuck {
+                step: steps.len() + 1,
+                max_actions: policy.max_actions,
+            });
+        }
+        let next = transaction.apply_plan.desired().clone();
+        let after = OutputState::read(&next, output)?;
+        steps.push(ProfileChainStepV1 {
+            step: steps.len() + 1,
+            baseline_snapshot_digest: state_snapshot.digest().to_owned(),
+            predicted_snapshot_digest: next.digest().to_owned(),
+            rise_db: f64::from(rise_codes(&state, &after)) / 10.0,
+            rollback_rise_db: f64::from(rise_codes(&after, &state)) / 10.0,
+            write_plan,
+            transaction,
+        });
+        state_snapshot = next;
+    }
+    Ok((steps, state_snapshot))
+}
+
+/// Select the original room sound or the unqualified rehearsal comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum VocalPeqTarget {
+    /// Use the source room's exact vocal PEQ.
+    Room,
+    /// Keep each active band at its original shape with zero gain.
+    Neutral,
+}
+
+/// Per-band gain delta in a simulated step. No carrier is exported.
+#[derive(Debug, Serialize)]
+pub struct VocalGainDelta {
+    /// One-based O4 band number.
+    pub band: u8,
+    /// Baseline gain in tenths of a dB.
+    pub from_db_tenths: i32,
+    /// Predicted gain in tenths of a dB.
+    pub to_db_tenths: i32,
+}
+
+/// Offline comparison from an exact approved image of the practice room.
+#[derive(Debug, Serialize)]
+pub struct VocalPeqPreview {
+    /// Version of this rehearsal preview.
+    pub schema: &'static str,
+    /// Selection, distinct from evidence about the source.
+    pub target: VocalPeqTarget,
+    /// The neutral setting awaits rehearsal acceptance.
+    pub qualification: &'static str,
+    /// This result describes predicted changes only.
+    pub dry_run: bool,
+    /// Digest of the supplied room expectation.
+    pub source_expectation_digest: String,
+    /// Identity of the recorded O4 profile.
+    pub source_profile_id: String,
+    /// Snapshot the comparison started from.
+    pub baseline_snapshot_digest: String,
+    /// Predicted result after all the bounded steps.
+    pub predicted_snapshot_digest: String,
+    /// Maximum summed gain increase admitted per predicted step.
+    pub max_step_rise_db: f64,
+    /// Ordered gain deltas grouped by the owner's bounded transactions.
+    pub steps: Vec<Vec<VocalGainDelta>>,
+}
+
+/// Compare only O4 PEQ gain against the approved practice room. The profile
+/// and its observed-readback provenance stay intact. No live apply accepts
+/// a rehearsal preview.
+///
+/// # Errors
+/// Refuses drift, unknown room identity, an incompatible O4 profile and
+/// any planned address outside the active vocal band's gain parameters.
+pub fn preview_vocal_peq(
+    baseline: &SnapshotV1,
+    expectation_bytes: &[u8],
+    target: VocalPeqTarget,
+) -> Result<VocalPeqPreview, OutputProfileError> {
+    use crate::room_verification::{RoomExpectationV2, verify_room};
+    let room = RoomExpectationV2::from_json(expectation_bytes)
+        .map_err(|e| OutputProfileError::Invalid(e.to_string()))?;
+    if !room.approved || room.preset_id != "practice-room" {
+        return Err(OutputProfileError::Invalid(
+            "expected the approved practice-room preset".into(),
+        ));
+    }
+    let verification = verify_room(baseline, expectation_bytes)
+        .map_err(|e| OutputProfileError::Invalid(e.to_string()))?;
+    if !verification.matches() {
+        return Err(OutputProfileError::Invalid(
+            "the saved snapshot differs from the approved practice room".into(),
+        ));
+    }
+    let profile = room
+        .profiles
+        .iter()
+        .find(|p| p.output == 4)
+        .filter(|p| {
+            p.sink == "alto-pa"
+                && p.state.source == OutputSource::C
+                && p.state.gain_db_tenths == 0
+                && p.state.peq.enabled
+        })
+        .ok_or_else(|| {
+            OutputProfileError::Invalid(
+                "expected the unity-gain O4 Alto vocal profile from input C".into(),
+            )
+        })?;
+    let mut goal = profile.target();
+    if target == VocalPeqTarget::Neutral {
+        for band in goal.bands.iter_mut().flatten() {
+            band.gain = UNITY_GAIN_CODE;
+        }
+    }
+    let policy = WritePolicyV1::default();
+    let (planned, predicted) = plan_target_steps(baseline, 4, &goal, &policy)?;
+    let mut steps = Vec::new();
+    for step in planned {
+        let mut deltas = Vec::new();
+        for write in step.transaction.writes {
+            let band = (1..=profile.state.peq.count)
+                .find(|&band| {
+                    write.output == 4
+                        && write.channel == output_channel(4)
+                        && write.parameter == band_parameter(band, BandField::Gain)
+                })
+                .ok_or_else(|| {
+                    OutputProfileError::Invalid("comparison changed a protected field".into())
+                })?;
+            deltas.push(VocalGainDelta {
+                band,
+                from_db_tenths: i32::from(write.before_code) - i32::from(UNITY_GAIN_CODE),
+                to_db_tenths: i32::from(write.after_code) - i32::from(UNITY_GAIN_CODE),
+            });
+        }
+        steps.push(deltas);
+    }
+    Ok(VocalPeqPreview {
+        schema: "dcx.vocal-peq-comparison/v1",
+        target,
+        qualification: match target {
+            VocalPeqTarget::Room => "approved-room-reference",
+            VocalPeqTarget::Neutral => "rehearsal-comparison-unqualified",
+        },
+        dry_run: true,
+        source_expectation_digest: verification.expectation_digest().to_owned(),
+        source_profile_id: profile.id.clone(),
+        baseline_snapshot_digest: baseline.digest().to_owned(),
+        predicted_snapshot_digest: predicted.digest().to_owned(),
+        max_step_rise_db: policy.max_gain_step_db,
+        steps,
     })
 }
 
