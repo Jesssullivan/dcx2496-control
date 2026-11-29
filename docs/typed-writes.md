@@ -567,6 +567,21 @@ offsets and passes; the untouched baseline fails. Run `write verify` on each
 new address's first named-device readback. A pass is the evidence that
 promotes an address from transcribed to observed.
 
+## Rehearsal vocal PEQ comparison
+
+Use a saved snapshot matching the approved Legalab practice room to compare the recorded vocal EQ with a neutral O4 response.
+
+```sh
+dcxctl profile room-compare-vocal --target room \
+  --expectation fixtures/room-expectations/LEGALAB-practice-room.json --snapshot saved-room.json
+dcxctl profile room-compare-vocal --target neutral \
+  --expectation fixtures/room-expectations/LEGALAB-practice-room.json --snapshot saved-room.json
+```
+
+The room selection is the original reference. The neutral selection predicts setting each active O4 PEQ band to 0 dB. It retains unity output gain, the crossover, polarity, routing and protection on every output. This addresses tonal cuts. It cannot measure an electrical level loss, and the microphone still passes through other devices on its physical route.
+
+The offline result gives each step's starting and ending band gains in tenths of a dB. The existing profile planner limits the summed rise to 3 dB per step. Predicted differences are restricted to O4 band-gain addresses. The result carries the original expectation digest and the predicted snapshot digest. The neutral selection remains an unqualified rehearsal comparison until heard and accepted. Neither selection installs a target or switches the room.
+
 ## Output profile chains
 
 `dcxctl profile plan|verify` (offline) and `profile apply` (`typed-write-live`

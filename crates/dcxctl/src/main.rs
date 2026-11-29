@@ -472,6 +472,12 @@ impl ChainPolicyFlags {
     }
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum VocalPeqChoice {
+    Room,
+    Neutral,
+}
+
 #[derive(Debug, Subcommand)]
 enum ProfileCommand {
     /// List reviewed controls by DCX input or shared output bus. Offline.
@@ -498,6 +504,18 @@ enum ProfileCommand {
     RoomValidate {
         #[arg(long)]
         expectation: PathBuf,
+    },
+    /// Compare O4 vocal PEQ offline against a complete saved practice-room snapshot.
+    RoomCompareVocal {
+        /// Approved Legalab practice-room expectation.
+        #[arg(long)]
+        expectation: PathBuf,
+        /// Complete snapshot matching that expectation.
+        #[arg(long)]
+        snapshot: PathBuf,
+        /// Original room PEQ or an unqualified neutral rehearsal comparison.
+        #[arg(long, value_enum)]
+        target: VocalPeqChoice,
     },
     /// Offline room gate against an explicitly approved whole-device image.
     RoomVerify {
@@ -998,6 +1016,11 @@ fn profile(command: ProfileCommand) -> Result<(), Box<dyn Error>> {
             }
         }
         ProfileCommand::RoomValidate { expectation } => profile_cli::validate_room(&expectation)?,
+        ProfileCommand::RoomCompareVocal {
+            expectation,
+            snapshot,
+            target,
+        } => profile_cli::compare_vocal(&expectation, &snapshot, target)?,
         ProfileCommand::RoomVerify {
             expectation,
             snapshot,
