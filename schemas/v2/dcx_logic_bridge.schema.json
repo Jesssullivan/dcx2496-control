@@ -398,24 +398,44 @@
       "additionalProperties": false
     },
     "diffPreviewRequest": {
-      "type": "object",
-      "required": [
-        "target",
-        "baseline",
-        "desired"
-      ],
-      "properties": {
-        "target": {
-          "$ref": "#/$defs/target"
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "target",
+            "baseline",
+            "desired"
+          ],
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "baseline": {
+              "$ref": "#/$defs/snapshot"
+            },
+            "desired": {
+              "$ref": "#/$defs/desiredProfile"
+            }
+          },
+          "additionalProperties": false
         },
-        "baseline": {
-          "$ref": "#/$defs/snapshot"
-        },
-        "desired": {
-          "$ref": "#/$defs/desiredProfile"
+        {
+          "type": "object",
+          "required": [
+            "target",
+            "proposal"
+          ],
+          "properties": {
+            "target": {
+              "$ref": "#/$defs/target"
+            },
+            "proposal": {
+              "$ref": "#/$defs/eqProposal"
+            }
+          },
+          "additionalProperties": false
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "applyRequest": {
       "type": "object",
@@ -968,20 +988,40 @@
       "additionalProperties": false
     },
     "diffPreviewResponse": {
-      "type": "object",
-      "required": [
-        "diff",
-        "receipt"
-      ],
-      "properties": {
-        "diff": {
-          "$ref": "#/$defs/semanticDiff"
+      "oneOf": [
+        {
+          "type": "object",
+          "required": [
+            "diff",
+            "receipt"
+          ],
+          "properties": {
+            "diff": {
+              "$ref": "#/$defs/semanticDiff"
+            },
+            "receipt": {
+              "$ref": "#/$defs/receipt"
+            }
+          },
+          "additionalProperties": false
         },
-        "receipt": {
-          "$ref": "#/$defs/receipt"
+        {
+          "type": "object",
+          "required": [
+            "proposalDiff",
+            "receipt"
+          ],
+          "properties": {
+            "proposalDiff": {
+              "$ref": "#/$defs/eqProposalDiff"
+            },
+            "receipt": {
+              "$ref": "#/$defs/receipt"
+            }
+          },
+          "additionalProperties": false
         }
-      },
-      "additionalProperties": false
+      ]
     },
     "applyResponse": {
       "type": "object",
@@ -2699,6 +2739,142 @@
         "frequency_hz",
         "peq_db"
       ],
+      "additionalProperties": false
+    },
+    "eqProposal": {
+      "type": "object",
+      "required": [
+        "snapshot_digest",
+        "output",
+        "band",
+        "codes",
+        "activate"
+      ],
+      "properties": {
+        "snapshot_digest": {
+          "$ref": "#/$defs/digest"
+        },
+        "output": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 6
+        },
+        "band": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9
+        },
+        "codes": {
+          "type": "object",
+          "required": [
+            "frequency_code",
+            "gain_code",
+            "q_code",
+            "kind_code",
+            "slope_code"
+          ],
+          "properties": {
+            "frequency_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 320
+            },
+            "gain_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 150
+            },
+            "q_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 40
+            },
+            "kind_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 2
+            },
+            "slope_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "additionalProperties": false
+        },
+        "activate": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "eqProposalDiff": {
+      "type": "object",
+      "required": [
+        "request",
+        "predicted_db",
+        "writes",
+        "reason"
+      ],
+      "properties": {
+        "request": {
+          "$ref": "#/$defs/eqProposal"
+        },
+        "predicted_db": {
+          "type": "array",
+          "minItems": 321,
+          "maxItems": 321,
+          "items": {
+            "type": "number",
+            "minimum": -135,
+            "maximum": 135
+          }
+        },
+        "write_plan": {
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "writes": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "required": [
+              "output",
+              "field",
+              "before_code",
+              "after_code"
+            ],
+            "properties": {
+              "output": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 4
+              },
+              "field": {
+                "type": "string"
+              },
+              "before_code": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "after_code": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "reason": {
+          "type": "string",
+          "maxLength": 2048
+        }
+      },
       "additionalProperties": false
     }
   }

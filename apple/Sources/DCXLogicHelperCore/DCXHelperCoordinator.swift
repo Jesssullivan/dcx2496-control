@@ -470,7 +470,10 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
         if case .helperStatus = request.body {
             return BridgeResponse(requestID: request.requestID, body: .helperStatus(status()))
         }
-        invalidateRoomVerification("device-operation")
+        switch request.body {
+        case .eqPreview: break
+        default: invalidateRoomVerification("device-operation")
+        }
         guard isForeground else {
             return preAdmissionFailure(
                 request,
@@ -491,6 +494,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
             )
         case let .identitySearch(value): target = value.target
         case let .snapshotCapture(value): target = value.target
+        case let .eqPreview(value): target = value.target
         case let .diffPreview(value): target = value.target
         case let .apply(value): target = value.target
         case let .readback(value): target = value.target
@@ -577,7 +581,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
             )
         }
         switch request.body {
-        case .diffPreview, .feedbackPlan:
+        case .eqPreview, .diffPreview, .feedbackPlan:
             // Offline children never hold the device operation lock.
             processLock?.release()
             processLock = nil
@@ -836,7 +840,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                 throw MutationRecoveryStateError.recoveryUnavailable
             }
             return try recoveryLease.pinnedConfiguration()
-        case .identitySearch, .snapshotCapture, .diffPreview, .feedbackPlan:
+        case .identitySearch, .snapshotCapture, .diffPreview, .eqPreview, .feedbackPlan:
             guard recoveryLease == nil else {
                 throw MutationRecoveryStateError.recoveryInProgress
             }
@@ -926,7 +930,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                   capturedConfiguration == (try recoveryLease.pinnedConfiguration()) else {
                 throw MutationRecoveryStateError.bindingMismatch
             }
-        case .helperStatus, .identitySearch, .snapshotCapture, .diffPreview, .feedbackPlan:
+        case .helperStatus, .identitySearch, .snapshotCapture, .diffPreview, .eqPreview, .feedbackPlan:
             return
         }
     }
@@ -1113,6 +1117,10 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
             arguments = ["discovery", "live-search"] + targetArguments
         case .snapshotCapture:
             arguments = ["control", "snapshot"] + targetArguments
+        case let .eqPreview(value):
+            let (snapshot, _) = try snapshotStore.load(digest: value.proposal.snapshot_digest, expectedDevice: value.target.expectedDeviceAddress)
+            let document = try workspace.write(value.proposal, named: "proposal.json")
+            arguments = ["write", "eq-preview", "--snapshot", snapshot.path, "--proposal", document.path]
         case let .diffPreview(value):
             let (snapshot, _) = try snapshotStore.load(
                 digest: value.baseline.digest,
@@ -1207,6 +1215,9 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                 try outputInspection?.validate(for: snapshot.digest)
             }
             body = .snapshotCapture(.init(snapshot: snapshot, receipt: receipt, o4EQ: bank, outputInspection: outputInspection))
+        case .eqPreview:
+            let diff = try decoder.decode(OutputEQDiff.self, from: result.stdout)
+            body = .eqPreview(.init(proposalDiff: diff, receipt: receipt))
         case let .diffPreview(value):
             let output = try decoder.decode(DiffCommandOutput.self, from: result.stdout)
             guard output.baselineSnapshotDigest == value.baseline.digest,

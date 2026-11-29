@@ -374,6 +374,19 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
             panel.messageText = "Captured DCX channels"
             panel.informativeText = "Estimated PEQ magnitude from captured filter settings. Room response, crossover, delay, gain and limiter effects are outside this graph."
             let inspector = OutputInspectionView(snapshot: inspection, selectedLane: selectedLane)
+            if isOperationAvailable(.diffPreview) {
+                inspector.requestPreview = { [weak self] proposal, display in
+                    guard let self, self.configuredTarget == target,
+                          unit.controlState.view().restorationGeneration == context.restorationGeneration else { return }
+                    guard !self.bridgeRequestInFlight, self.isOperationAvailable(.diffPreview) else {
+                        display(nil, "The helper is busy or profile diff preview is unavailable.")
+                        return
+                    }
+                    self.send(.eqPreview(.init(target: target, proposal: proposal)), onError: { display(nil, $0.message) }, readContext: context) { body in
+                        if case let .eqPreview(result) = body { display(result.proposalDiff, nil) }
+                    }
+                }
+            }
             panel.accessoryView = inspector
             panel.addButton(withTitle: "Close")
             panel.addButton(withTitle: "Capture again")

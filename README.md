@@ -269,6 +269,15 @@ curve on that output. Crossover, delay and limiter settings appear below it.
 Agents can read the same snapshot projection with
 `dcxctl write show --eq-curves --snapshot snapshot.json`.
 
+Select a band in **Inspect channel EQ** to propose frequency, gain, Q and
+shelf changes. **Activate band** can enable the bank or include its next free
+slot. **Preview proposal** compares the captured and proposed curves.
+**Copy proposal** exports the exact snapshot-bound request. To reproduce the
+diff, run `dcxctl write eq-preview --snapshot snapshot.json --proposal proposal.json`.
+An admitted plan includes the ordinary typed write document. Reserved outputs
+and policy refusals carry a curve and the reason the planner withheld a plan.
+Live audition of a qualified O4 edit uses **Edit O4 Vocal EQ**.
+
 ### Output profile chains
 
 `dcxctl profile plan` takes a Legalab `DcxOutputProfileV1`

@@ -3044,3 +3044,51 @@ fn captured_filter_curves_combine_only_enabled_bands_and_keep_invalid_banks_unkn
         true
     );
 }
+
+#[test]
+fn band_proposal_matches_the_planner_and_reserved_lanes_receive_no_carrier() {
+    use crate::eq_proposal::{EqProposal, preview};
+    let snapshot = baseline();
+    let edit = |output| EqProposal {
+        snapshot_digest: snapshot.digest().to_owned(),
+        output,
+        band: 1,
+        codes: crate::peq_bank::BandCodes {
+            frequency_code: 160,
+            gain_code: 120,
+            q_code: 20,
+            kind_code: 1,
+            slope_code: 0,
+        },
+        activate: true,
+    };
+    let result = preview(&snapshot, edit(1)).unwrap();
+    let plan = result.write_plan.unwrap();
+    assert!(!plan.allow_routing && !plan.allow_unmute && !plan.allow_protection_change);
+    let ordinary = plan_writes(&snapshot, &plan, &WritePolicyV1::default()).unwrap();
+    assert_eq!(ordinary.writes, result.writes);
+    let desired = inspect_outputs(ordinary.apply_plan.desired()).unwrap();
+    assert_eq!(&result.predicted_db, desired.peq_db[0].as_ref().unwrap());
+    assert!((result.predicted_db[160] + 3.0).abs() < 0.001);
+    for reserved in [5, 6] {
+        let held = preview(&snapshot, edit(reserved)).unwrap();
+        assert!(held.write_plan.is_none() && held.writes.is_empty());
+        assert_eq!(result.predicted_db, held.predicted_db);
+    }
+    let mut bad = edit(1);
+    bad.band = 3;
+    assert!(preview(&snapshot, bad).is_err());
+    let mut boost = edit(2);
+    boost.codes.gain_code = 160;
+    assert!(preview(&snapshot, boost).is_err());
+    let mut stale = edit(3);
+    stale.snapshot_digest.clear();
+    assert!(preview(&snapshot, stale).is_err());
+    let mut unsafe_base = Builder::new();
+    unsafe_base.set(output_channel(6), MUTE_PARAMETER, 0);
+    let unsafe_base = unsafe_base.snapshot();
+    let mut req = edit(1);
+    req.snapshot_digest = unsafe_base.digest().to_owned();
+    let held = preview(&unsafe_base, req).unwrap();
+    assert!(held.write_plan.is_none() && held.writes.is_empty());
+}

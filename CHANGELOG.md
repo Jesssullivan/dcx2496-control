@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Helper build 18, version 0.1.17, previews an output EQ proposal against a
+  saved snapshot. The AU and CLI share the typed planner (TIN-5385).
+
 - Helper build 17, version 0.1.16, displays the captured DCX output banks and
   their predicted EQ curves. Crossover, delay and limiter values accompany
   each reviewed output (TIN-5385).
