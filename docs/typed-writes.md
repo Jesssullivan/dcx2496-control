@@ -584,7 +584,9 @@ repository only reads the profile.
 2026-10-21): the scene engine may apply DCX PEQ, gain and crossover diffs
 within the 5/3 remote-mode write budget per transaction, the 3 dB max-rise
 rule and no boost above 0 dB, readback-verified, with the rollback ready,
-stopping on any `rollback_required`. The profile's other fields (mute,
+stopping on any `rollback_required`. Since 2026-11-29 (Jess, TIN-5385,
+"Also allow +3 dB O4 gain") the 3 dB rule counts only a rise above 0 dB, and
+an output gain may reach +3 dB. EQ stays cut-only. The profile's other fields (mute,
 source, polarity, delay, limiter) are verify-only: `profile plan` refuses
 while one of them differs (`VerifyOnlyDrift`), so a chain never unmutes,
 routes, or touches a limiter. The one admitted difference is a muted output
@@ -615,11 +617,9 @@ above holds per step. The planner orders what one step may not do:
 - a band entering the active set is written before the count rises (the same
   frame may do both, because band fields precede activation);
 - a cut band whose frequency, Q, kind or slope changes is raised to 0 dB in
-  moves of at most the step budget, then retuned from 0 dB in a later step.
-  A -6 dB band goes -6, -3, 0, then the new cut, as band 7 did on
-  2026-10-21. Where that night combined the last release with the retune
-  (band 6, -3 dB straight to 1053 Hz), the policy admits it, but the planner
-  takes one more transaction;
+  one step, since a release toward flat is free, then retuned from 0 dB in
+  a later step. On 2026-10-21, under the old rule, band 7 went -6, -3, 0,
+  then the new cut;
 - a band leaving the active set (a lower count, or PEQ off) is raised to
   0 dB before the count drops; PEQ-off bands are written back to their
   profiled values afterwards;
@@ -680,8 +680,11 @@ profile matches. A zero-step chain prints `already_matching` with
 
 **Self-check (offline).** `dcxctl profile plan`, run on PZM against the
 saved `143d32b5` snapshot of the named unit (a lane file, not committed;
-no device opened) to `dcx-o4-vocal-1dc18140`, gives 6 transactions and 30
-remote-mode writes (chain `sha256/bd283b5d...` at the first PR head):
+no device opened) to `dcx-o4-vocal-1dc18140`, gave 6 transactions and 30
+remote-mode writes (chain `sha256/bd283b5d...` at the first PR head). That
+was under the old 3 dB release rule. Since TIN-5385 on 2026-11-29 the same
+plan takes 2 transactions and 10 writes (`tests/profile_chain.rs`). The
+historical table:
 
 | Step | Rise | Changes |
 | --- | --- | --- |
