@@ -15,6 +15,7 @@ rust_library(
 rust_test(
     name = "unit_tests",
     size = "small",
+    compile_data = ["//apple:DCXControlAU/channel-capabilities.json"],
     crate = ":dcx_core",
 )
 

@@ -464,6 +464,12 @@ impl ChainPolicyFlags {
 
 #[derive(Debug, Subcommand)]
 enum ProfileCommand {
+    /// List reviewed controls by DCX input or shared output bus. Offline.
+    Capabilities {
+        /// Filter to Setup, A, B, C, SUM or O1 through O6.
+        #[arg(long)]
+        lane: Option<String>,
+    },
     /// Full bulk read for an independently approved exact target. No parameter writes.
     #[cfg(all(feature = "live-control", target_os = "macos"))]
     RoomRefresh {
@@ -951,6 +957,18 @@ fn query(command: QueryCommand) -> Result<(), Box<dyn Error>> {
 
 fn profile(command: ProfileCommand) -> Result<(), Box<dyn Error>> {
     match command {
+        ProfileCommand::Capabilities { lane } => {
+            let mut catalog = dcx_core::channel_capabilities::catalog();
+            if let Some(lane) = lane {
+                catalog
+                    .channels
+                    .retain(|channel| channel.lane.eq_ignore_ascii_case(&lane));
+                if catalog.channels.is_empty() {
+                    return Err(format!("unknown DCX lane {lane}").into());
+                }
+            }
+            println!("{}", serde_json::to_string_pretty(&catalog)?);
+        }
         #[cfg(all(feature = "live-control", target_os = "macos"))]
         ProfileCommand::RoomRefresh {
             expectation,

@@ -1,0 +1,337 @@
+{
+  "schema_version": "dcx.channel-capabilities/v1",
+  "evidence": "Reviewed protocol layout only. Current state and write eligibility require a snapshot and plan. Dynamic EQ and compressor controls have no reviewed addresses. Output processing affects every source on the bus.",
+  "unreviewed": [
+    "dynamic_eq",
+    "compressor"
+  ],
+  "channels": [
+    {
+      "lane": "Setup",
+      "parameter_channel": 0,
+      "scope": "Device setup",
+      "reviewed": [
+        {
+          "id": "input_sum",
+          "label": "Input sum selection"
+        }
+      ],
+      "linked_crossovers": []
+    },
+    {
+      "lane": "A",
+      "parameter_channel": 1,
+      "scope": "DCX input",
+      "reviewed": [
+        {
+          "id": "gain",
+          "label": "Gain"
+        }
+      ],
+      "linked_crossovers": []
+    },
+    {
+      "lane": "B",
+      "parameter_channel": 2,
+      "scope": "DCX input",
+      "reviewed": [
+        {
+          "id": "gain",
+          "label": "Gain"
+        }
+      ],
+      "linked_crossovers": []
+    },
+    {
+      "lane": "C",
+      "parameter_channel": 3,
+      "scope": "DCX input",
+      "reviewed": [
+        {
+          "id": "gain",
+          "label": "Gain"
+        }
+      ],
+      "linked_crossovers": []
+    },
+    {
+      "lane": "SUM",
+      "parameter_channel": 4,
+      "scope": "DCX input",
+      "reviewed": [],
+      "linked_crossovers": []
+    },
+    {
+      "lane": "O1",
+      "parameter_channel": 5,
+      "scope": "Shared output bus",
+      "reviewed": [
+        {
+          "id": "delay",
+          "label": "Delay enable, short and long delay"
+        },
+        {
+          "id": "eq_bank",
+          "label": "EQ enable and band count"
+        },
+        {
+          "id": "gain",
+          "label": "Gain"
+        },
+        {
+          "id": "high_pass_crossover",
+          "label": "High-pass crossover"
+        },
+        {
+          "id": "limiter",
+          "label": "Limiter enable, threshold and release"
+        },
+        {
+          "id": "low_pass_crossover",
+          "label": "Low-pass crossover"
+        },
+        {
+          "id": "mute",
+          "label": "Mute"
+        },
+        {
+          "id": "peq_band",
+          "label": "Band frequency, gain and Q"
+        },
+        {
+          "id": "peq_shape",
+          "label": "Bell, low shelf and high shelf"
+        },
+        {
+          "id": "polarity",
+          "label": "Polarity"
+        }
+      ],
+      "linked_crossovers": [
+        {
+          "driver": "O1.low_pass.frequency",
+          "follower": "O2.high_pass.frequency",
+          "evidence": "inferred_unverified"
+        }
+      ]
+    },
+    {
+      "lane": "O2",
+      "parameter_channel": 6,
+      "scope": "Shared output bus",
+      "reviewed": [
+        {
+          "id": "delay",
+          "label": "Delay enable, short and long delay"
+        },
+        {
+          "id": "eq_bank",
+          "label": "EQ enable and band count"
+        },
+        {
+          "id": "gain",
+          "label": "Gain"
+        },
+        {
+          "id": "high_pass_crossover",
+          "label": "High-pass crossover"
+        },
+        {
+          "id": "limiter",
+          "label": "Limiter enable, threshold and release"
+        },
+        {
+          "id": "low_pass_crossover",
+          "label": "Low-pass crossover"
+        },
+        {
+          "id": "mute",
+          "label": "Mute"
+        },
+        {
+          "id": "peq_band",
+          "label": "Band frequency, gain and Q"
+        },
+        {
+          "id": "peq_shape",
+          "label": "Bell, low shelf and high shelf"
+        },
+        {
+          "id": "polarity",
+          "label": "Polarity"
+        }
+      ],
+      "linked_crossovers": [
+        {
+          "driver": "O2.high_pass.frequency",
+          "follower": "O1.low_pass.frequency",
+          "evidence": "observed"
+        }
+      ]
+    },
+    {
+      "lane": "O3",
+      "parameter_channel": 7,
+      "scope": "Shared output bus",
+      "reviewed": [
+        {
+          "id": "delay",
+          "label": "Delay enable, short and long delay"
+        },
+        {
+          "id": "eq_bank",
+          "label": "EQ enable and band count"
+        },
+        {
+          "id": "gain",
+          "label": "Gain"
+        },
+        {
+          "id": "high_pass_crossover",
+          "label": "High-pass crossover"
+        },
+        {
+          "id": "limiter",
+          "label": "Limiter enable, threshold and release"
+        },
+        {
+          "id": "low_pass_crossover",
+          "label": "Low-pass crossover"
+        },
+        {
+          "id": "mute",
+          "label": "Mute"
+        },
+        {
+          "id": "peq_band",
+          "label": "Band frequency, gain and Q"
+        },
+        {
+          "id": "peq_shape",
+          "label": "Bell, low shelf and high shelf"
+        },
+        {
+          "id": "polarity",
+          "label": "Polarity"
+        },
+        {
+          "id": "source",
+          "label": "Input source"
+        }
+      ],
+      "linked_crossovers": [
+        {
+          "driver": "O3.low_pass.frequency",
+          "follower": "O4.high_pass.frequency",
+          "evidence": "inferred_unverified"
+        }
+      ]
+    },
+    {
+      "lane": "O4",
+      "parameter_channel": 8,
+      "scope": "Shared output bus",
+      "reviewed": [
+        {
+          "id": "delay",
+          "label": "Delay enable, short and long delay"
+        },
+        {
+          "id": "eq_bank",
+          "label": "EQ enable and band count"
+        },
+        {
+          "id": "gain",
+          "label": "Gain"
+        },
+        {
+          "id": "high_pass_crossover",
+          "label": "High-pass crossover"
+        },
+        {
+          "id": "limiter",
+          "label": "Limiter enable, threshold and release"
+        },
+        {
+          "id": "low_pass_crossover",
+          "label": "Low-pass crossover"
+        },
+        {
+          "id": "mute",
+          "label": "Mute"
+        },
+        {
+          "id": "peq_band",
+          "label": "Band frequency, gain and Q"
+        },
+        {
+          "id": "peq_shape",
+          "label": "Bell, low shelf and high shelf"
+        },
+        {
+          "id": "polarity",
+          "label": "Polarity"
+        },
+        {
+          "id": "source",
+          "label": "Input source"
+        }
+      ],
+      "linked_crossovers": [
+        {
+          "driver": "O4.high_pass.frequency",
+          "follower": "O3.low_pass.frequency",
+          "evidence": "observed"
+        }
+      ]
+    },
+    {
+      "lane": "O5",
+      "parameter_channel": 9,
+      "scope": "Shared output bus",
+      "reviewed": [
+        {
+          "id": "eq_bank",
+          "label": "EQ enable and band count"
+        },
+        {
+          "id": "mute",
+          "label": "Mute"
+        },
+        {
+          "id": "peq_band",
+          "label": "Band frequency, gain and Q"
+        },
+        {
+          "id": "peq_shape",
+          "label": "Bell, low shelf and high shelf"
+        }
+      ],
+      "linked_crossovers": []
+    },
+    {
+      "lane": "O6",
+      "parameter_channel": 10,
+      "scope": "Shared output bus",
+      "reviewed": [
+        {
+          "id": "eq_bank",
+          "label": "EQ enable and band count"
+        },
+        {
+          "id": "mute",
+          "label": "Mute"
+        },
+        {
+          "id": "peq_band",
+          "label": "Band frequency, gain and Q"
+        },
+        {
+          "id": "peq_shape",
+          "label": "Bell, low shelf and high shelf"
+        }
+      ],
+      "linked_crossovers": []
+    }
+  ]
+}
