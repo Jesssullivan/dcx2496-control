@@ -616,6 +616,9 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                     workspace: workspace
                 )
             }
+            if case let .readback(keep) = request.body, keep.keepO4Audition == true {
+                try verifyKeptProfile(keep, configuration: configuration, workspace: workspace)
+            }
             let invocation = try buildInvocation(
                 request: request,
                 configuration: configuration,
@@ -638,7 +641,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                     error: failure
                 )
             }
-            let response = try decode(request: request, result: result)
+            let response = try decode(request: request, result: result, configuration: configuration)
             try finishMutation(request, response: response)
             return response
         } catch DCXCTLRunnerError.timedOut {
@@ -928,9 +931,46 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
         }
     }
 
-    /// A transaction-bound readback or rollback is terminal only when its
-    /// decoded snapshot equals the immutable baseline. All other outcomes keep
-    /// the durable lease.
+    /// Both immutable carriers must survive power loss before Apply or Keep.
+    private func durablePlans(diff: SemanticDiff, target: DCXTargetReference) throws -> RawPlanReference {
+        do {
+            let apply = try planStore.loadApply(applyPlanDigest: diff.applyPlanDigest, transactionID: diff.applyPlanDigest,
+                expectedDevice: target.expectedDeviceAddress, baselineDigest: diff.baselineSnapshotDigest,
+                desiredSnapshotDigest: diff.desiredSnapshotDigest)
+            let rollback = try planStore.loadRollback(rollbackPlanDigest: diff.rollbackPlanDigest, transactionID: diff.applyPlanDigest,
+                applyPlanDigest: diff.applyPlanDigest, expectedDevice: target.expectedDeviceAddress, baselineDigest: diff.baselineSnapshotDigest)
+            try planStore.makeDurable(apply)
+            try planStore.makeDurable(rollback)
+            return apply
+        } catch {
+            throw ChildResponseError.requestPlanBinding
+        }
+    }
+
+    /// Re-run the offline, snapshot-bound audition planner under the pinned
+    /// configuration. Only the exact original carrier and its inverse can be
+    /// kept. The subsequent live readback remains under the same process lock.
+    private func verifyKeptProfile(
+        _ keep: ReadbackRequest, configuration: HelperConfigurationV1, workspace: TransactionWorkspace
+    ) throws {
+        stateLock.lock()
+        let lease = recoveryLease
+        stateLock.unlock()
+        guard let lease, lease.matches(readback: keep), let profile = lease.auditionProfile else {
+            throw MutationRecoveryStateError.bindingMismatch
+        }
+        let request = try BridgeRequest(body: .diffPreview(.init(target: lease.target, baseline: lease.baseline, desired: .v2(profile))))
+        let invocation = try buildInvocation(request: request, configuration: configuration, workspace: workspace)
+        let result = try runner.run(invocation, timeoutSeconds: Self.auditionProjectionTimeoutSeconds, mutationLock: nil)
+        guard result.terminationStatus == 0,
+              case let .diffPreview(response)? = try decode(request: request, result: result, configuration: configuration).body,
+              response.diff.applyPlanDigest == lease.applyPlanDigest, response.diff.rollbackPlanDigest == lease.rollbackPlanDigest,
+              response.diff.desiredSnapshotDigest == lease.desiredSnapshotDigest else {
+            throw MutationRecoveryStateError.bindingMismatch
+        }
+        _ = try durablePlans(diff: response.diff, target: lease.target)
+    }
+
     private func finishMutation(
         _ request: BridgeRequest,
         response: BridgeResponse
@@ -939,15 +979,24 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
         stateLock.lock()
         defer { stateLock.unlock() }
         guard let recoveryLease else { return }
-        let verifiedBaseline: SnapshotV1
+        var verifiedBaseline: SnapshotV1?
+        var verifiedDesired: SnapshotV1?
         switch (request.body, body) {
         case let (.readback(requestValue), .readback(result)):
             guard recoveryLease.matches(readback: requestValue),
                   result.transactionID == recoveryLease.transactionID else {
                 throw MutationRecoveryStateError.bindingMismatch
             }
-            guard result.snapshot.digest == recoveryLease.baselineDigest else { return }
-            verifiedBaseline = result.snapshot
+            if requestValue.keepO4Audition == true {
+                guard recoveryLease.auditionProfile != nil, result.matchesDesired,
+                      result.snapshot.digest == recoveryLease.desiredSnapshotDigest else {
+                    throw MutationRecoveryStateError.bindingMismatch
+                }
+                verifiedDesired = result.snapshot
+            } else {
+                guard result.snapshot.digest == recoveryLease.baselineDigest else { return }
+                verifiedBaseline = result.snapshot
+            }
         case let (.rollback(requestValue), .rollback(result)):
             guard recoveryLease.matches(rollback: requestValue),
                   result.transactionID == recoveryLease.transactionID,
@@ -963,7 +1012,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
         }
         let completion = try recoveryLeaseStore.complete(
             recoveryLease,
-            verifiedBaseline: verifiedBaseline
+            verifiedBaseline: verifiedBaseline, verifiedDesired: verifiedDesired
         )
         self.recoveryLease = nil
         recoveryCompletion = completion
@@ -1018,16 +1067,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                 rollbackPlanDigest: $0.rollbackPlanDigest
             )
         }
-        let completion = unavailable || recoveryLease != nil ? nil : recoveryCompletion.map {
-            HelperRecoveryCompletionStatusV1(
-                transactionID: $0.transactionID,
-                target: $0.target,
-                baseline: $0.baseline,
-                verifiedBaseline: $0.verifiedBaseline,
-                desiredSnapshotDigest: $0.desiredSnapshotDigest,
-                rollbackPlanDigest: $0.rollbackPlanDigest
-            )
-        }
+        let completion = unavailable || recoveryLease != nil ? nil : recoveryCompletion?.status
         let recoveryBlocksOperations = recoveryLease != nil || unavailable
         let enabledOperations = recoveryBlocksOperations
             ? []
@@ -1087,28 +1127,7 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                 "--profile", profile.path,
             ]
         case let .apply(value):
-            let applyPlanDigest = value.plan.diff.applyPlanDigest
-            let plan: RawPlanReference
-            do {
-                plan = try planStore.loadApply(
-                    applyPlanDigest: applyPlanDigest,
-                    transactionID: applyPlanDigest,
-                    expectedDevice: value.target.expectedDeviceAddress,
-                    baselineDigest: value.plan.baseline.digest,
-                    desiredSnapshotDigest: value.plan.diff.desiredSnapshotDigest
-                )
-                try planStore.makeDurable(plan)
-                let rollback = try planStore.loadRollback(
-                    rollbackPlanDigest: value.plan.diff.rollbackPlanDigest,
-                    transactionID: applyPlanDigest,
-                    applyPlanDigest: applyPlanDigest,
-                    expectedDevice: value.target.expectedDeviceAddress,
-                    baselineDigest: value.plan.baseline.digest
-                )
-                try planStore.makeDurable(rollback)
-            } catch {
-                throw ChildResponseError.requestPlanBinding
-            }
+            let plan = try durablePlans(diff: value.plan.diff, target: value.target)
             arguments = ["control", "apply"] + targetArguments + ["--plan", plan.url.path]
         case .readback:
             arguments = ["control", "readback"] + targetArguments
@@ -1133,7 +1152,8 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
 
     private func decode(
         request: BridgeRequest,
-        result: DCXCTLProcessResult
+        result: DCXCTLProcessResult,
+        configuration: HelperConfigurationV1
     ) throws -> BridgeResponse {
         let decoder = BridgeJSONCodec.decoder()
         let receipt = result.receipt(for: request.operation)
@@ -1163,7 +1183,19 @@ public final class DCXHelperCoordinator: @unchecked Sendable {
                 target: value.target,
                 validSearchResponses: 10
             )
-            body = .snapshotCapture(.init(snapshot: snapshot, receipt: receipt))
+            let bank: O4EqualizerBank?
+            if value.includeO4EQ == true {
+                let (url, _) = try snapshotStore.load(digest: snapshot.digest, expectedDevice: value.target.expectedDeviceAddress)
+                let inspect = try runner.run(.init(operation: .snapshotCapture,
+                    executableURL: try runner.resolveExecutable(for: configuration),
+                    arguments: ["feedback", "inspect", "--snapshot", url.path, "--target-output", "4"]),
+                    timeoutSeconds: Self.auditionProjectionTimeoutSeconds, mutationLock: nil)
+                guard inspect.terminationStatus == 0 else { throw ChildResponseError.bindingMismatch }
+                bank = try decoder.decode(O4BankInspection.self, from: inspect.stdout).bank(for: snapshot.digest)
+            } else {
+                bank = nil
+            }
+            body = .snapshotCapture(.init(snapshot: snapshot, receipt: receipt, o4EQ: bank))
         case let .diffPreview(value):
             let output = try decoder.decode(DiffCommandOutput.self, from: result.stdout)
             guard output.baselineSnapshotDigest == value.baseline.digest,
@@ -1528,6 +1560,9 @@ private enum MutationRecoveryStateError: Error {
 extension DCXHelperCoordinator {
     /// Per-child deadline for the offline feedback children. Three steps stay
     /// inside the AU socket's 165-second framing envelope.
+    // An offline projection shares one AU request with a full read. Leave
+    // the remainder of the socket deadline for the device and child cleanup.
+    private static let auditionProjectionTimeoutSeconds: UInt8 = 3
     static let offlineStepTimeoutSeconds: UInt8 = 45
 
     /// `feedback import` (source text only), `feedback plan` against the

@@ -387,6 +387,9 @@
       "properties": {
         "target": {
           "$ref": "#/$defs/target"
+        },
+        "includeO4EQ": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -443,6 +446,9 @@
         },
         "expectedDesiredDigest": {
           "$ref": "#/$defs/digest"
+        },
+        "keepO4Audition": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false
@@ -857,7 +863,6 @@
         "transactionID",
         "target",
         "baseline",
-        "verifiedBaseline",
         "desiredSnapshotDigest",
         "rollbackPlanDigest"
       ],
@@ -879,9 +884,47 @@
         },
         "rollbackPlanDigest": {
           "$ref": "#/$defs/digest"
+        },
+        "verifiedDesired": {
+          "$ref": "#/$defs/snapshot"
+        },
+        "keptProfile": {
+          "$ref": "#/$defs/desiredProfileV2"
         }
       },
-      "additionalProperties": false
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "verifiedBaseline"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "verifiedDesired"
+                ]
+              },
+              {
+                "required": [
+                  "keptProfile"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "required": [
+            "verifiedDesired",
+            "keptProfile"
+          ],
+          "not": {
+            "required": [
+              "verifiedBaseline"
+            ]
+          }
+        }
+      ]
     },
     "identitySearchResponse": {
       "type": "object",
@@ -911,6 +954,9 @@
         },
         "receipt": {
           "$ref": "#/$defs/receipt"
+        },
+        "o4EQ": {
+          "$ref": "#/$defs/o4EQ"
         }
       },
       "additionalProperties": false
@@ -2491,6 +2537,65 @@
             "binding",
             "other"
           ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "o4EQ": {
+      "type": "object",
+      "required": [
+        "snapshotDigest",
+        "enabled",
+        "bands"
+      ],
+      "properties": {
+        "snapshotDigest": {
+          "$ref": "#/$defs/digest"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "bands": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "type": "object",
+            "required": [
+              "frequency",
+              "q",
+              "gain",
+              "kind",
+              "slope"
+            ],
+            "properties": {
+              "frequency": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 320
+              },
+              "q": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 40
+              },
+              "gain": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 300
+              },
+              "kind": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2
+              },
+              "slope": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "additionalProperties": false
+          }
         }
       },
       "additionalProperties": false

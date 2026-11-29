@@ -121,3 +121,31 @@ accepts either v1 or v2 desired-profile files.
   ring-out and blank snapshot and requires identical output.
 
 Every fixture is synthetic. None is a measurement of any room or device.
+
+## O4 vocal bus EQ
+
+Use **Edit O4 Vocal EQ** to capture a complete snapshot. The helper asks its bundled
+`dcxctl feedback inspect` to decode the active O4 bands from that saved image.
+The AU displays the captured and proposed PEQ responses and the frequency, gain
+and Q represented by the selected codes. Both curves are filter models. A room
+measurement requires a separate capture with a microphone.
+
+Select one active band, adjust its bell or shelf and choose **Stage Edit** to
+preview the diff. Dragging the sliders changes the local model. **Discard**
+drops the draft. Staging binds the proposed fields to that snapshot digest.
+An audition changes gain by up to 3 dB in either direction. Bring a deeper cut
+within 3 dB of unity before moving or reshaping it. The editor preserves the
+other bands, crossover, mute, gain and limiter.
+
+**Apply** uses the foreground helper. **Readback** checks the image and **Undo O4 Edit**
+restores the original baseline through Rollback. **Keep O4 Edit** becomes available after an exact
+readback. Keep rebuilds the one-band plan from the original snapshot, checks
+the apply and inverse digests and reads the full device again. A mismatch
+retains the recovery lease. A match archives the desired profile, both snapshot
+identities and the inverse plan digest before the helper releases the lease.
+
+The helper stores each kept edit in its private plan directory under
+`kept-o4-<transaction hex>-<receipt hash>.json`. The original snapshot and
+inverse carrier retain their digest-addressed files. The project can recover
+a lost Keep reply from Helper Status. Keep records one audition. Room approval
+continues to use the separately reviewed room expectation.

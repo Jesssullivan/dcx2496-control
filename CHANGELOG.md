@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Helper build 16, version 0.1.15, adds the O4 vocal EQ editor to the Logic AU.
+  It stages one bell or shelf against a fresh capture and retains the original
+  rollback when the operator keeps a verified edit (TIN-5385).
+
 - Model the linked O1 low-pass and O2 high-pass crossover corners
   (TIN-5385). On November 16 apply 4 wrote the O2 high-pass and the device
   moved the O1 low-pass with it, so the readback failed containment. The
