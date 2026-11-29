@@ -133,6 +133,8 @@ The DCX can only cut. Gain codes run 0 to 300, `code / 10 - 15` dB, and the
 write policy caps a rise at 0 dB. The plan starts O1 and O2 at -15.0 dB, the
 lowest the DCX gives and `minDbTenths -150` in `profiles/levels.json`. The
 level pass then rises in steps of at most 3 dB, 5 applies to reach 0 dB.
+This records the rule of the time. Since 2026-11-29 (TIN-5385) a rise
+toward 0 dB is one apply, and an output gain may reach +3 dB.
 
 First played level per JBL at 1 m, for a stimulus at -12 dBFS sample peak
 from `tools/measure/sweep.py`:

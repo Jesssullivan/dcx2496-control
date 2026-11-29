@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Let a cut lift toward 0 dB, flat, in one apply, and let an output gain
+  rise to +3 dB (TIN-5385). Jess chose "Also allow +3 dB O4 gain" on
+  November 29 so the practice-room O4 vocal cuts could come off. The
+  3 dB step now counts only a rise above unity, plus any limiter threshold
+  rise. The output gain ceiling is +3 dB, default and maximum. Input gains
+  stay at or below 0 dB, EQ stays cut-only, and snapshot, rollback and
+  readback are unchanged. The profile chain planner follows the same rule,
+  so a release toward flat is one step.
 - Model the linked O1 low-pass and O2 high-pass crossover corners
   (TIN-5385). On November 16 apply 4 wrote the O2 high-pass and the device
   moved the O1 low-pass with it, so the readback failed containment. The

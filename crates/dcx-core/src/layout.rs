@@ -509,10 +509,20 @@ impl OutputField {
 
     /// Whether the field is an output or input level gain.
     ///
-    /// Apply may never raise a level gain by more than
-    /// [`MAX_LEVEL_STEP_CODES`] in one plan, nor raise it above unity.
+    /// Apply may raise a level gain freely up to unity, but by at most
+    /// [`MAX_LEVEL_STEP_CODES`] above unity in one plan, and never above
+    /// [`Self::level_ceiling_code`].
     pub const fn is_level(self) -> bool {
         matches!(self, Self::Gain | Self::InputGain { .. })
+    }
+
+    /// Highest code an apply may raise this level gain to: output gain up to
+    /// [`MAX_OUTPUT_GAIN_CODE`] (+3 dB), every other level up to unity.
+    pub const fn level_ceiling_code(self) -> u16 {
+        match self {
+            Self::Gain => MAX_OUTPUT_GAIN_CODE,
+            _ => UNITY_GAIN_CODE,
+        }
     }
 
     /// Whether the field is one of the typed-write lane's additions.
@@ -588,8 +598,25 @@ impl OutputField {
     }
 }
 
-/// Largest level-gain increase one apply plan may make: 30 codes (+3 dB).
+/// Largest level-gain increase above unity one apply plan may make: 30 codes
+/// (+3 dB). A rise toward unity (0 dB, flat) is not counted.
 pub const MAX_LEVEL_STEP_CODES: u16 = 30;
+
+/// Highest output gain code an apply may raise O1-O4 to: 180, +3 dB (Jess's
+/// choice "Also allow +3 dB O4 gain", Linear TIN-5385, 2026-11-29).
+pub const MAX_OUTPUT_GAIN_CODE: u16 = 180;
+
+/// Codes a level or PEQ gain rise spends from the per-plan step budget: only
+/// the part above unity. Lifting a cut toward 0 dB, flat, spends nothing,
+/// whatever its size; a rise past unity spends what lies above it.
+pub const fn budgeted_rise(before: u16, after: u16) -> u16 {
+    let floor = if before > UNITY_GAIN_CODE {
+        before
+    } else {
+        UNITY_GAIN_CODE
+    };
+    after.saturating_sub(floor)
+}
 
 /// One allowlisted direct-parameter address with its dump location.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

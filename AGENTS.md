@@ -60,8 +60,9 @@ runtime. Legalab owns the cross-repository studio ontology and PZM activation.
   band count and band 1 fields have named-device readback, and every other
   address, including all routing and typed-write addresses, is pending its
   first exact readback (`dcxctl write verify`). Values must lie in their
-  reviewed domain, every apply raises a level gain by at most +3 dB and never
-  above unity, raises a limiter threshold by at most +3 dB and never switches
+  reviewed domain, every apply raises a level gain freely toward unity, by at
+  most +3 dB above it, an output gain never above +3 dB and an input gain
+  never above unity (Jess's choice, TIN-5385, 2026-11-29), raises a limiter threshold by at most +3 dB and never switches
   an enabled limiter off, the apply path
   admits only PEQ cuts and never makes a band active (PEQ on and inside the
   band count) that holds a stored boost and was inactive in the baseline, nor

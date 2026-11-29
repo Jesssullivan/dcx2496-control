@@ -155,7 +155,8 @@ Golden vectors in `crates/dcx-core/src/typed_write/tests.rs`:
 
 - The UltradrivePi example "set in A gain of device #1 to +6dB",
   `F0 00 20 32 00 0E 20 01 01 02 01 52 F7`, is reproduced byte for byte.
-  The default policy refuses it, because +6 dB is above the 0 dB ceiling.
+  The default policy refuses it, because an input gain stays at or below
+  0 dB.
 - D1, O1 HPF LR24 at 80 Hz: `05 43 00 40`, `05 42 00 08`.
 - D4, O4 HPF LR24 at 100 Hz (99.4 Hz): `08 43 00 4A`, `08 42 00 08`.
 - O1 band 1 bell at 63 Hz, -6 dB, Q 4, from a flat band: `05 15 00 5A`
@@ -198,17 +199,20 @@ Golden vectors in `crates/dcx-core/src/typed_write/tests.rs`:
   - loosening an active high-pass unless both `allow_protection_change` and
     `--allow-protection-change` are set. Loosening means changing its type,
     switching it off, or lowering its corner;
-  - a summed level rise of more than `--max-gain-step-db` (default and
-    maximum 3 dB). The sum covers every output and input gain rise, every
-    limiter threshold rise, and every rise in a PEQ band's effective gain
-    (its gain while active, 0 dB while inactive). Moving or reshaping an
-    active band (its frequency, Q, kind or slope) counts as releasing its
-    whole baseline cut at the old position, then a new cut, so moving a
-    -15 dB cut off a room mode spends 15 dB. Shallower cuts, moved cuts,
-    switching PEQ off over a cut, and raising two gains on one path
-    therefore share one budget;
-  - a rising output or input gain above `--gain-ceiling-db` (default and
-    maximum 0 dB). A cut from above the ceiling is admitted;
+  - a summed level rise above unity of more than `--max-gain-step-db`
+    (default and maximum 3 dB). The sum covers the part above 0 dB of every
+    output and input gain rise and of every rise in a PEQ band's effective
+    gain (its gain while active, 0 dB while inactive), and every limiter
+    threshold rise. A cut lifted toward 0 dB, flat, spends nothing, whatever
+    its size: a shallower cut, a moved or reshaped band (it releases its
+    whole baseline cut, then makes a new one), PEQ switched off over a cut,
+    and an output gain raised toward 0 dB all go in one plan. Jess chose
+    this on 2026-11-29 (Linear TIN-5385, "Also allow +3 dB O4 gain"), so the
+    practice-room O4 cuts could be lifted in one apply. Before it, every
+    such release was stepped 3 dB at a time;
+  - a rising output gain above `--gain-ceiling-db` (default and maximum
+    +3 dB), or a rising input gain above the lower of that and 0 dB. A cut
+    from above the ceiling is admitted;
   - switching a limiter off in a plan that addresses any other output.
     One plan turns one output's limiter off. See "Limiter off and the O1/O2
     limiter link" below;
@@ -233,8 +237,9 @@ Golden vectors in `crates/dcx-core/src/typed_write/tests.rs`:
   rollback would unmute it; O5 and O6 read muted on the bench since
   2026-10-09, so this costs nothing operationally. `dcxctl routing
   desired-profile` accepts `--o5-mute on` and `--o6-mute on` only.
-  `ApplyPlanV1` also refuses a level gain rise above unity or of more than
-  +3 dB, a limiter-threshold rise of more than +3 dB, and any typed-write-lane action (O1-O3 mute or a typed field) while O5 or
+  `ApplyPlanV1` also refuses an output gain rise above +3 dB, an input gain
+  rise above 0 dB, a level rise of more than +3 dB above unity, a
+  limiter-threshold rise of more than +3 dB, and any typed-write-lane action (O1-O3 mute or a typed field) while O5 or
   O6 reads unmuted. Rollback is exempt from the level rules because it
   restores a verified baseline. `control apply` and `control rollback` refuse
   any carrier that holds a typed-write-lane address (the typed fields and the
@@ -579,7 +584,9 @@ repository only reads the profile.
 2026-10-21): the scene engine may apply DCX PEQ, gain and crossover diffs
 within the 5/3 remote-mode write budget per transaction, the 3 dB max-rise
 rule and no boost above 0 dB, readback-verified, with the rollback ready,
-stopping on any `rollback_required`. The profile's other fields (mute,
+stopping on any `rollback_required`. Since 2026-11-29 (Jess, TIN-5385,
+"Also allow +3 dB O4 gain") the 3 dB rule counts only a rise above 0 dB, and
+an output gain may reach +3 dB. EQ stays cut-only. The profile's other fields (mute,
 source, polarity, delay, limiter) are verify-only: `profile plan` refuses
 while one of them differs (`VerifyOnlyDrift`), so a chain never unmutes,
 routes, or touches a limiter. The one admitted difference is a muted output
@@ -610,11 +617,9 @@ above holds per step. The planner orders what one step may not do:
 - a band entering the active set is written before the count rises (the same
   frame may do both, because band fields precede activation);
 - a cut band whose frequency, Q, kind or slope changes is raised to 0 dB in
-  moves of at most the step budget, then retuned from 0 dB in a later step.
-  A -6 dB band goes -6, -3, 0, then the new cut, as band 7 did on
-  2026-10-21. Where that night combined the last release with the retune
-  (band 6, -3 dB straight to 1053 Hz), the policy admits it, but the planner
-  takes one more transaction;
+  one step, since a release toward flat is free, then retuned from 0 dB in
+  a later step. On 2026-10-21, under the old rule, band 7 went -6, -3, 0,
+  then the new cut;
 - a band leaving the active set (a lower count, or PEQ off) is raised to
   0 dB before the count drops; PEQ-off bands are written back to their
   profiled values afterwards;
@@ -675,8 +680,11 @@ profile matches. A zero-step chain prints `already_matching` with
 
 **Self-check (offline).** `dcxctl profile plan`, run on PZM against the
 saved `143d32b5` snapshot of the named unit (a lane file, not committed;
-no device opened) to `dcx-o4-vocal-1dc18140`, gives 6 transactions and 30
-remote-mode writes (chain `sha256/bd283b5d...` at the first PR head):
+no device opened) to `dcx-o4-vocal-1dc18140`, gave 6 transactions and 30
+remote-mode writes (chain `sha256/bd283b5d...` at the first PR head). That
+was under the old 3 dB release rule. Since TIN-5385 on 2026-11-29 the same
+plan takes 2 transactions and 10 writes (`tests/profile_chain.rs`). The
+historical table:
 
 | Step | Rise | Changes |
 | --- | --- | --- |

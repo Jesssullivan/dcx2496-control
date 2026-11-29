@@ -57,7 +57,7 @@ if "${dcxctl}" write verify --plan "${work}/apply-plan.json" --readback "${work}
   fail "write verify accepted the unchanged baseline as a readback"
 fi
 
-# Refusals: O6 target, EQ boost, source without consent, a +5 dB level rise.
+# Refusals: O6 target, EQ boost, source without consent, a level past +3 dB.
 refuse() {
   plan_doc "$1" refused.json
   if "${dcxctl}" write plan --snapshot "${work}/muted.json" --plan "${work}/refused.json" \
@@ -69,7 +69,7 @@ refuse() {
 refuse '{"kind":"output_gain","output":6,"gain_db":-20}' 'ReservedOutput { change: 0, output: 6 }'
 refuse '{"kind":"peq_band","output":1,"band":1,"filter":"bell","frequency_hz":1000,"gain_db":2,"q":1}' 'EqBoost'
 refuse '{"kind":"output_source","output":3,"source":"b"}' 'RoutingNotAllowed'
-refuse '{"kind":"output_gain","output":1,"gain_db":-10}' 'GainStep'
+refuse '{"kind":"output_gain","output":1,"gain_db":3.1}' 'GainCeiling'
 refuse '{"kind":"output_gain","output":1,"gain_db":-14,"bytes":"F0"}' 'unknown field'
 
 # Offline planning only: no build without the non-default typed-write-live

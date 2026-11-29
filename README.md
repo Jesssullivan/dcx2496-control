@@ -259,8 +259,9 @@ dcxctl write verify --plan apply-plan.json --readback readback.json
 (`legalab.dcx-output-profile/v1`, one output's typed state with exact codes)
 and a snapshot, and plans the ordered chain of `write apply` transactions
 that moves that output's PEQ, gain and crossover to the profile: each step
-one frame, at most a 3 dB summed rise, no level above 0 dB, cut-only, a cut
-band retuned only from 0 dB, at most 8 active bands, each with its predicted
+one frame, at most a 3 dB summed rise above 0 dB (a cut lifted toward flat
+is free), output gain at most +3 dB, cut-only, a cut band retuned only from
+0 dB, at most 8 active bands, each with its predicted
 digest and exact rollback. Mute, source, polarity, delay and limiter are
 verify-only. `profile verify` is the offline gate; `profile apply` exists
 only behind `typed-write-live` (Legalab `dec-scene-dcx-apply-20261021`). See

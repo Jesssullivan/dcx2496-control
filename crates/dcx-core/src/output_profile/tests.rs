@@ -212,12 +212,21 @@ fn chain(baseline: &SnapshotV1, target: &SnapshotV1) -> Result<ProfileChainV1, O
     )
 }
 
-/// Summed rise of one output between two states, counted independently of
-/// the write policy: level rise, plus per band the effective-gain rise,
-/// where moving an active band's shape releases its whole baseline cut.
+/// Rise above unity from one gain code to another: a rise toward 0 dB is
+/// not counted (Jess, TIN-5385, 2026-11-29).
+fn above_unity(before: u16, after: u16) -> u16 {
+    after
+        .max(UNITY_GAIN_CODE)
+        .saturating_sub(before.max(UNITY_GAIN_CODE))
+}
+
+/// Summed rise above unity of one output between two states, counted
+/// independently of the write policy: level rise, plus per band the
+/// effective-gain rise, where moving an active band's shape releases its
+/// whole baseline cut.
 fn independent_rise(before: &SnapshotV1, after: &SnapshotV1, output: u8) -> u16 {
     let read = |snapshot: &SnapshotV1, parameter| code(snapshot, output, parameter);
-    let mut rise = read(after, GAIN_PARAMETER).saturating_sub(read(before, GAIN_PARAMETER));
+    let mut rise = above_unity(read(before, GAIN_PARAMETER), read(after, GAIN_PARAMETER));
     let is_active = |snapshot: &SnapshotV1, band: u8| {
         read(snapshot, EQ_ENABLED_PARAMETER) == 1
             && u16::from(band) <= read(snapshot, EQ_COUNT_PARAMETER)
@@ -247,7 +256,7 @@ fn independent_rise(before: &SnapshotV1, after: &SnapshotV1, output: u8) -> u16 
         } else {
             effective(after)
         };
-        rise += after_gain.saturating_sub(effective(before));
+        rise += above_unity(effective(before), after_gain);
     }
     rise
 }
@@ -380,6 +389,14 @@ fn gains(chain: &ProfileChainV1, band: u8) -> Vec<(u16, u16)> {
         .collect()
 }
 
+fn gains_of_output(chain: &ProfileChainV1) -> Vec<u16> {
+    chain
+        .steps
+        .iter()
+        .map(|step| code(step.transaction.apply_plan.desired(), 4, GAIN_PARAMETER))
+        .collect()
+}
+
 #[test]
 fn every_band_code_round_trips_through_the_typed_change_encoder() {
     for frequency in 0..=MAX_FREQUENCY_CODE {
@@ -428,7 +445,7 @@ fn a_matching_snapshot_plans_no_transaction() {
 }
 
 #[test]
-fn a_minus_six_retune_goes_minus_three_then_zero_then_new() {
+fn a_minus_six_retune_goes_to_zero_then_new() {
     let mut base = Builder::new();
     base.eq(4, true, 1).band(4, 1, [161, 38, 90, 1, 1]);
     let mut goal = base.clone();
@@ -441,14 +458,15 @@ fn a_minus_six_retune_goes_minus_three_then_zero_then_new() {
         &chain,
         &WritePolicyV1::default(),
     );
-    assert_eq!(gains(&chain, 1), vec![(120, 161), (150, 161), (100, 141)]);
+    // The release toward flat is free, so it takes one step.
+    assert_eq!(gains(&chain, 1), vec![(150, 161), (100, 141)]);
     assert_eq!(
         chain
             .steps
             .iter()
             .map(|step| step.rise_db)
             .collect::<Vec<_>>(),
-        vec![3.0, 3.0, 0.0]
+        vec![0.0, 0.0]
     );
 }
 
@@ -510,11 +528,11 @@ fn a_band_leaving_the_active_set_is_released_before_the_count_drops() {
         &chain,
         &WritePolicyV1::default(),
     );
-    // 6 + 5 dB of release at 3 dB a step (3, 3, 3, 2), then the count.
-    assert_eq!(chain.steps.len(), 5);
+    // 6 + 5 dB of release toward flat in one step, then the count.
+    assert_eq!(chain.steps.len(), 2);
     let last = chain.steps.last().unwrap().transaction.apply_plan.desired();
     assert_eq!(code(last, 4, EQ_COUNT_PARAMETER), 1);
-    let previous = chain.steps[3].transaction.apply_plan.desired();
+    let previous = chain.steps[0].transaction.apply_plan.desired();
     assert_eq!(code(previous, 4, EQ_COUNT_PARAMETER), 3);
     assert_eq!(code(previous, 4, band_parameter(2, BandField::Gain)), 150);
     assert_eq!(code(previous, 4, band_parameter(3, BandField::Gain)), 150);
@@ -543,7 +561,7 @@ fn switching_peq_off_releases_every_active_cut_first() {
 }
 
 #[test]
-fn an_output_gain_rise_is_split_into_three_db_steps_and_capped_at_zero() {
+fn an_output_gain_rise_to_flat_is_one_step_and_capped_at_plus_three() {
     let mut base = Builder::new();
     base.set(8, GAIN_PARAMETER, 70);
     let goal = Builder::new();
@@ -555,10 +573,27 @@ fn an_output_gain_rise_is_split_into_three_db_steps_and_capped_at_zero() {
         &chain,
         &WritePolicyV1::default(),
     );
-    // -8 dB to 0 dB: 3 + 3 + 2.
-    assert_eq!(chain.steps.len(), 3);
+    // -8 dB to 0 dB toward flat: one step.
+    assert_eq!(chain.steps.len(), 1);
+    // -8 dB to +3 dB: one step, 3 dB spent above unity.
+    let mut plus_three = goal.clone();
+    plus_three.set(8, GAIN_PARAMETER, 180);
+    let profile = profile_of(&plus_three.snapshot(), 4);
+    let up =
+        plan_profile_chain(&baseline, &profile, "sha256/x", &WritePolicyV1::default()).unwrap();
+    assert_eq!(up.steps.len(), 1);
+    assert!((up.steps[0].rise_db - 3.0).abs() < 1e-9);
+    // A tighter step splits the part above unity: 0 -> +2 -> +3 with 2 dB.
+    let narrow = WritePolicyV1 {
+        max_gain_step_db: 2.0,
+        ..WritePolicyV1::default()
+    };
+    let split = plan_profile_chain(&baseline, &profile, "sha256/x", &narrow).unwrap();
+    check_chain(&baseline, &profile, &split, &narrow);
+    assert_eq!(gains_of_output(&split), vec![170, 180]);
+    // +3.1 dB passes the ceiling.
     let mut boost = goal.clone();
-    boost.set(8, GAIN_PARAMETER, 160);
+    boost.set(8, GAIN_PARAMETER, 181);
     let profile = profile_of(&boost.snapshot(), 4);
     assert!(matches!(
         plan_profile_chain(&baseline, &profile, "sha256/x", &WritePolicyV1::default()),
@@ -671,7 +706,7 @@ fn a_stored_boost_is_lowered_to_zero_before_its_band_is_retuned() {
 }
 
 #[test]
-fn a_step_that_adds_cuts_has_a_larger_rollback_rise() {
+fn a_step_that_adds_cuts_has_a_rollback_that_only_lifts_toward_flat() {
     let base = Builder::new();
     let mut goal = base.clone();
     goal.eq(4, true, 2)
@@ -680,7 +715,8 @@ fn a_step_that_adds_cuts_has_a_larger_rollback_rise() {
     let chain = chain(&base.snapshot(), &goal.snapshot()).unwrap();
     assert_eq!(chain.steps.len(), 1);
     assert!((chain.steps[0].rise_db).abs() < f64::EPSILON);
-    assert!((chain.steps[0].rollback_rise_db - 24.0).abs() < 1e-9);
+    // The rollback lifts both -12 dB cuts back to flat: nothing above unity.
+    assert!((chain.steps[0].rollback_rise_db).abs() < f64::EPSILON);
 }
 
 #[test]
@@ -821,7 +857,9 @@ fn the_chain_id_binds_policy_and_carriers() {
     };
     let slower = plan_profile_chain(&base.snapshot(), &profile, "x", &tighter).unwrap();
     assert_ne!(slower.chain_id, first.chain_id);
-    assert_eq!(slower.steps.len(), 4);
+    // The release toward flat is free under either step, so only the policy
+    // echo differs.
+    assert_eq!(slower.steps.len(), first.steps.len());
     let other =
         plan_profile_chain(&base.snapshot(), &profile, "y", &WritePolicyV1::default()).unwrap();
     assert_ne!(other.chain_id, first.chain_id);

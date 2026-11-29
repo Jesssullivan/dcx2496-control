@@ -102,11 +102,13 @@ struct WritePolicyArgs {
     /// corner (the plan must also set `allow_protection_change`).
     #[arg(long)]
     allow_protection_change: bool,
-    /// Absolute output and input gain ceiling in dB, -15 through 0.
-    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    /// Absolute output gain ceiling in dB, -15 through +3. Input gains stay
+    /// at or below 0 dB.
+    #[arg(long, default_value_t = 3.0, allow_negative_numbers = true)]
     gain_ceiling_db: f64,
-    /// Largest summed level rise per plan in dB (level gains, limiter
-    /// thresholds, effective PEQ band gains), 0 through 3.
+    /// Largest summed level rise per plan in dB, 0 through 3: level gains and
+    /// effective PEQ band gains above unity, and limiter threshold rises. A
+    /// rise toward 0 dB, flat, is not counted.
     #[arg(long, default_value_t = 3.0)]
     max_gain_step_db: f64,
     /// Largest number of direct-parameter actions in the one apply frame, 1 through 32.
@@ -432,7 +434,7 @@ enum PartArg {
 }
 
 /// Chain policy. The level limits can only tighten their hard bounds (3 dB
-/// step, 0 dB ceiling, 32 actions); `--allow-protection-change` is the one
+/// step above unity, +3 dB output gain ceiling, 32 actions); `--allow-protection-change` is the one
 /// consent.
 #[derive(Debug, Args)]
 struct ChainPolicyFlags {
@@ -440,8 +442,8 @@ struct ChainPolicyFlags {
     /// off, or a corner moved outward (set in every step's write plan too).
     #[arg(long)]
     allow_protection_change: bool,
-    /// Output gain ceiling in dB, -15 through 0.
-    #[arg(long, default_value_t = 0.0, allow_negative_numbers = true)]
+    /// Output gain ceiling in dB, -15 through +3.
+    #[arg(long, default_value_t = 3.0, allow_negative_numbers = true)]
     gain_ceiling_db: f64,
     /// Largest summed level rise per transaction in dB, 0 through 3.
     #[arg(long, default_value_t = 3.0)]
