@@ -8,7 +8,7 @@ final class OutputEQProposalTests: XCTestCase {
         let target = try DCXTargetReference(bindingID: "synthetic-fixture", expectedDeviceAddress: 0)
         let codes = EQBandCodes(frequency: 160, gain: 120, q: 20, kind: 1, slope: 0)
         let edit = OutputEQProposal(digest: digest, output: 5, band: 1, codes: codes, activate: true)
-        let req = BridgeRequest(requestID: "eq-test", body: .eqPreview(.init(target: target, proposal: edit)))
+        let req = try BridgeRequest(requestID: "eq-test", body: .eqPreview(.init(target: target, proposal: edit)))
         let encoder = BridgeJSONCodec.encoder()
         let decoder = BridgeJSONCodec.decoder()
         let request = try decoder.decode(BridgeRequest.self, from: encoder.encode(req))
