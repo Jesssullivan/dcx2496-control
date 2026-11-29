@@ -15,6 +15,11 @@ public struct OutputEQProposal: Codable, Equatable, Sendable {
     public init(digest: String, output: Int, band: Int, codes: EQBandCodes, activate: Bool) {
         (snapshot_digest, self.output, self.band, self.codes, self.activate) = (digest, output, band, codes, activate)
     }
+    public var o4Band: O4Band {
+        .init(frequency: codes.frequency_code, q: codes.q_code, gain: codes.gain_code,
+              kind: codes.kind_code, slope: codes.slope_code)
+    }
+
     public func validate() throws {
         try BridgeDigest.validate(snapshot_digest)
         guard (1...6).contains(output), (1...9).contains(band),

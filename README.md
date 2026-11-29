@@ -276,7 +276,8 @@ slot. **Preview proposal** compares the captured and proposed curves.
 diff, run `dcxctl write eq-preview --snapshot snapshot.json --proposal proposal.json`.
 An admitted plan includes the ordinary typed write document. Reserved outputs
 and policy refusals carry a curve and the reason the planner withheld a plan.
-Live audition of a qualified O4 edit uses **Edit O4 Vocal EQ**.
+For a qualified O4 proposal, **Open O4 audition** rechecks the captured digest
+and opens the bounded O4 editor with the proposed values.
 
 ### Output profile chains
 

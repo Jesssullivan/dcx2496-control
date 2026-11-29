@@ -18,6 +18,8 @@ final class OutputInspectionView: NSView, NSTextFieldDelegate {
     private let feedback = NSTextField(wrappingLabelWithString: "")
     private let editor = NSStackView()
     private var accepted: OutputEQProposal?
+    var auditionProposal: OutputEQProposal? { accepted?.output == 4 ? accepted : nil }
+    var auditionAvailability: ((Bool) -> Void)?
     private var revision = 0
     var requestPreview: ((OutputEQProposal, @escaping (OutputEQDiff?, String?) -> Void) -> Void)?
     var selectedLane: Int { lanes.indexOfSelectedItem }
@@ -133,6 +135,7 @@ final class OutputInspectionView: NSView, NSTextFieldDelegate {
     @objc private func clearPreview() {
         revision += 1
         accepted = nil
+        auditionAvailability?(false)
         copyProposal.isEnabled = false
         graph.proposed = nil
         graph.needsDisplay = true
@@ -182,11 +185,12 @@ final class OutputInspectionView: NSView, NSTextFieldDelegate {
                 return
             }
             self.accepted = request
+            self.auditionAvailability?(request.output == 4 && diff.write_plan != nil && !request.activate && !diff.writes.isEmpty)
             self.copyProposal.isEnabled = true
             self.graph.proposed = diff.predicted_db
             self.graph.needsDisplay = true
             let changes = diff.writes.map { "\($0.field) \($0.before_code) → \($0.after_code)" }.joined(separator: ", ")
-            self.feedback.stringValue = "Blue: proposal. Gray: capture. " + diff.reason + (changes.isEmpty ? "" : "\n" + changes)
+            self.feedback.stringValue = "Blue shows the proposal. Gray shows the capture. " + diff.reason + (changes.isEmpty ? "" : "\n" + changes)
         }
     }
 
