@@ -22,6 +22,9 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         action: nil
     )
     private var stageNotchButton: NSButton?
+    private var inspectOutputsButton: NSButton?
+    private var editO4Button: NSButton?
+    private var keepO4Button: NSButton?
     /// Read-only capture taken while nothing is staged, with the recall
     /// generation it belongs to. Once a profile is staged, the model's current
     /// snapshot (updated by capture, Apply readback, rollback, and recovery)
@@ -136,12 +139,16 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         let preparation = NSStackView(views: [refresh, identify, stage, snapshot, preview])
         preparation.orientation = .horizontal
         preparation.spacing = 8
-        let mutation = NSStackView(views: [apply, readback, rollback])
+        let editO4 = button("Edit O4 Vocal EQ…", action: #selector(editO4EQ))
+        editO4Button = editO4
+        let keepO4 = button("Keep O4 Edit", action: #selector(keepO4EQ))
+        keepO4Button = keepO4
+        let mutation = NSStackView(views: [editO4, apply, readback, keepO4, rollback])
         mutation.orientation = .horizontal
         mutation.spacing = 8
         actionButtons = [
             refresh, identify, stage, snapshot, preview, apply, readback, rollback,
-            planNotches, stageNotches,
+            planNotches, stageNotches, editO4, keepO4,
         ]
         capabilityButtons = [
             .helperStatus: refresh,
@@ -155,8 +162,14 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         ]
         localActionButtons = [stage]
 
+        let inspect = button("Inspect channel EQ…", action: #selector(inspectOutputs))
+        inspectOutputsButton = inspect
+        actionButtons.append(inspect)
+        let heading = NSStackView(views: [title, ChannelCapabilityMenu.make(bundle: Bundle(for: Self.self)), inspect])
+        heading.orientation = .horizontal
+        heading.spacing = 12
         let stack = NSStackView(views: [
-            title,
+            heading,
             statusLabel,
             identityLabel,
             currentLabel,
@@ -260,11 +273,11 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                     ? "Helper reachable; mutation recovery \(recovery.transactionID) is pinned"
                     : "Helper is not foreground; mutation recovery remains pinned")
             } else if acceptedCompletion {
-                report("Helper terminal proof matched the local transaction; exact baseline recovery is complete")
+                report(status.completion?.keptProfile == nil ? "Recovery complete. Original baseline verified." : "O4 edit kept. Desired image verified and original rollback archived.")
             } else if rejectedCompletion {
                 report("Helper terminal proof does not match the local recovery transaction")
             } else if let completion = status.completion {
-                report("Helper retained exact-baseline completion \(completion.transactionID)")
+                report(completion.keptProfile == nil ? "Original baseline verified: \(completion.transactionID)" : "Kept O4 audition: \(completion.transactionID)")
             } else {
                 report(status.foreground
                     ? "Helper reachable; \(status.capabilities.count) capability entries"
@@ -339,6 +352,119 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 self?.refreshLabels()
             } catch {
                 self?.report("Selected file is not a valid bounded desired profile")
+            }
+        }
+    }
+
+    @objc private func inspectOutputs() { captureOutputInspection(selectedLane: 3) }
+
+    private func captureOutputInspection(selectedLane: Int) {
+        guard let unit = dcxAudioUnit, let target = configuredTarget, let window = view.window else { return }
+        let state = unit.controlState.view()
+        guard !state.recoveryActive, helperRecovery == nil,
+              state.projectState == nil || state.projectState?.target == target else {
+            report("Resolve the active transaction or staged target before capturing output EQ")
+            return
+        }
+        let context = ReadResponseContext(audioUnit: unit, restorationGeneration: state.restorationGeneration)
+        send(.snapshotCapture(.init(target: target, includeOutputInspection: true)), readContext: context) { [weak self] body in
+            guard let self, self.configuredTarget == target,
+                  case let .snapshotCapture(result) = body, let inspection = result.outputInspection else { return }
+            let panel = NSAlert()
+            panel.messageText = "Captured DCX channels"
+            panel.informativeText = "Estimated PEQ magnitude from captured filter settings. Room response, crossover, delay, gain and limiter effects are outside this graph."
+            let inspector = OutputInspectionView(snapshot: inspection, selectedLane: selectedLane)
+            if isOperationAvailable(.diffPreview) {
+                inspector.requestPreview = { [weak self] proposal, display in
+                    guard let self, self.configuredTarget == target,
+                          unit.controlState.view().restorationGeneration == context.restorationGeneration else { return }
+                    guard !self.bridgeRequestInFlight, self.isOperationAvailable(.diffPreview) else {
+                        display(nil, "The helper is busy or profile diff preview is unavailable.")
+                        return
+                    }
+                    self.send(.eqPreview(.init(target: target, proposal: proposal)), onError: { display(nil, $0.message) }, readContext: context) { body in
+                        if case let .eqPreview(result) = body { display(result.proposalDiff, nil) }
+                    }
+                }
+            }
+            panel.accessoryView = inspector
+            panel.addButton(withTitle: "Close")
+            panel.addButton(withTitle: "Capture again")
+            let audition = panel.addButton(withTitle: "Open O4 audition…")
+            audition.isEnabled = false
+            inspector.auditionAvailability = { [weak audition] in audition?.isEnabled = $0 }
+            panel.beginSheetModal(for: window) { [weak self] choice in
+                guard let self, dcxAudioUnit === unit,
+                      unit.controlState.view().restorationGeneration == context.restorationGeneration,
+                      configuredTarget == target else { return }
+                if choice == .alertSecondButtonReturn {
+                    captureOutputInspection(selectedLane: inspector.selectedLane)
+                } else if choice == .alertThirdButtonReturn, let proposal = inspector.auditionProposal {
+                    openO4Editor(proposal: proposal)
+                }
+            }
+        }
+    }
+
+    @objc private func editO4EQ() { openO4Editor(proposal: nil) }
+
+    private func openO4Editor(proposal: OutputEQProposal?) {
+        guard let unit = dcxAudioUnit, let target = configuredTarget, let window = view.window else { return }
+        let state = unit.controlState.view()
+        guard !state.recoveryActive, !state.deviceStateUncertain, helperRecovery == nil,
+              state.projectState == nil || state.projectState?.target == target else {
+            report("Resolve the current transaction and target before editing O4")
+            return
+        }
+        let context = ReadResponseContext(audioUnit: unit, restorationGeneration: state.restorationGeneration)
+        send(.snapshotCapture(.init(target: target, includeO4EQ: true)), readContext: context) { [weak self] body in
+            guard let self, case let .snapshotCapture(result) = body, let bank = result.o4EQ else { return }
+            guard bank.enabled, !bank.bands.isEmpty else {
+                report("O4 has no enabled EQ bands to edit", for: context)
+                return
+            }
+            if let proposal {
+                guard proposal.output == 4, proposal.snapshot_digest == result.snapshot.digest else {
+                    report("The O4 baseline changed. Inspect the current channels before auditioning.", for: context)
+                    return
+                }
+                do {
+                    _ = try bank.desiredProfile(slot: proposal.band - 1, proposed: proposal.o4Band)
+                } catch {
+                    report("This proposal is outside the bounded single-band O4 audition policy.", for: context)
+                    return
+                }
+            }
+            let panel = NSAlert()
+            panel.messageText = "O4 vocal bus EQ"
+            panel.informativeText = "Estimated PEQ response. Gray shows the captured bank. The colored line shows your edit."
+            let editor = O4EqualizerEditor(bank: bank, proposal: proposal)
+            panel.accessoryView = editor
+            let stage = panel.addButton(withTitle: "Stage Edit")
+            panel.addButton(withTitle: "Discard")
+            editor.validEdit = { [weak stage] valid in stage?.isEnabled = valid }
+            panel.beginSheetModal(for: window) { [weak self] response in
+                guard response == .alertFirstButtonReturn, let self else { return }
+                let current = unit.controlState.view()
+                guard dcxAudioUnit === unit, current.restorationGeneration == context.restorationGeneration,
+                      current.projectState == state.projectState, current.currentSnapshot == state.currentSnapshot,
+                      !current.recoveryActive, !current.deviceStateUncertain, !bridgeRequestInFlight,
+                      helperRecovery == nil, !helperRecoveryUnavailable, configuredTarget == target else {
+                    report("The target or project changed. Capture O4 again.")
+                    return
+                }
+                do {
+                    let desired = try editor.desiredProfile()
+                    let project = StagedProjectStateV1(target: target, desired: .v2(desired))
+                    try unit.performControlStateMutation { try $0.stage(project, baseline: result.snapshot) }
+                    pendingNotchPlan = nil
+                    refreshLabels()
+                    previewDiff()
+                } catch BridgeValidationError.invalidProfile(let reason) {
+                    report(reason)
+                } catch {
+                    report("O4 staging failed. Capture O4 again.")
+                }
             }
         }
     }
@@ -675,7 +801,11 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
         return "logic-" + formatter.string(from: date)
     }
 
-    @objc private func readback() {
+    @objc private func readback() { performReadback(keepO4: false) }
+
+    @objc private func keepO4EQ() { performReadback(keepO4: true) }
+
+    private func performReadback(keepO4: Bool) {
         do {
             let state = dcxAudioUnit?.controlState.view()
             let request: ReadbackRequest
@@ -688,11 +818,11 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 request = try ReadbackRequest(
                     target: project.target,
                     transactionID: transactionID,
-                    expectedDesiredDigest: diff.desiredSnapshotDigest
+                    expectedDesiredDigest: diff.desiredSnapshotDigest, keepO4Audition: keepO4 ? true : nil
                 )
                 baselineDigest = baseline.digest
                 updatesLocalState = true
-            } else if let recovery = helperRecovery {
+            } else if let recovery = helperRecovery, !keepO4 {
                 request = try ReadbackRequest(
                     target: recovery.target,
                     transactionID: recovery.transactionID,
@@ -706,6 +836,12 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
             }
             send(.readback(request)) { [weak self] body in
                 guard case let .readback(result) = body else { return }
+                if keepO4 {
+                    // Only durable terminal proof clears the local transaction,
+                    // including after a lost response or a helper restart.
+                    self?.helperStatus()
+                    return
+                }
                 do {
                     if updatesLocalState {
                         try self?.dcxAudioUnit?.performControlStateMutation {
@@ -1035,6 +1171,14 @@ public final class DCXControlViewController: AUViewController, AUAudioUnitFactor
                 && !recoveryActive
                 && configuredTarget != nil
         }
+        let activeAudition = localRecoveryActive && state?.projectState?.desired.profileID == O4EqualizerBank.profileID
+        capabilityButtons[.rollback]?.title = activeAudition ? "Undo O4 Edit" : "Rollback"
+        keepO4Button?.isHidden = !activeAudition
+        keepO4Button?.isEnabled = !bridgeRequestInFlight && !helperRecoveryUnavailable
+            && recoveryAuthorityMatches && isOperationAvailable(.readback)
+            && state?.deviceStateUncertain == false && state?.currentSnapshot?.digest == state?.diff?.desiredSnapshotDigest
+        inspectOutputsButton?.isEnabled = !bridgeRequestInFlight && !recoveryActive && isOperationAvailable(.snapshotCapture)
+        editO4Button?.isEnabled = !bridgeRequestInFlight && !recoveryActive && isOperationAvailable(.snapshotCapture)
         stageNotchButton?.isEnabled = !bridgeRequestInFlight
             && !recoveryActive
             && validPendingNotchPlan(state) != nil

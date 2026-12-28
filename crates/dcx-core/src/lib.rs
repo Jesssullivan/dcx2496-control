@@ -3,7 +3,9 @@
 //! This crate deliberately performs no serial, MIDI, filesystem, network, or
 //! clock I/O. Callers must supply bytes, profiles, timestamps, and entropy.
 
+pub mod channel_capabilities;
 pub mod discovery;
+pub mod eq_proposal;
 pub mod feedback;
 pub mod layout;
 pub mod meter;

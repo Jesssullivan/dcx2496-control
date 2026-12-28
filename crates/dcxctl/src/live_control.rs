@@ -128,6 +128,57 @@ pub fn capture_approved(
     }
 }
 
+/// Recheck the AU audition bounds when an agent or recalled project supplies
+/// the profile. The full snapshot digest also binds every unrelated output.
+fn check_audition(baseline: &SnapshotV1, profile: &DesiredProfile) -> Result<(), Box<dyn Error>> {
+    use dcx_core::{
+        layout::{BandField, MAX_ACTIVE_PEQ_BANDS, OutputField, UNITY_GAIN_CODE},
+        peq_bank::decode_peq_bank,
+    };
+
+    let DesiredProfile::V2(profile) = profile else {
+        return Ok(());
+    };
+    if profile.profile_id() != "o4-eq-audition" {
+        return Ok(());
+    }
+    if baseline.digest() != profile.revision() {
+        return Err("O4 audition needs its original snapshot".into());
+    }
+    let bank = decode_peq_bank(baseline, 4)?;
+    if !bank.eq_enabled || bank.eq_count > MAX_ACTIVE_PEQ_BANDS {
+        return Err("O4 audition needs an enabled bank of up to eight bands".into());
+    }
+    let mut slot = None;
+    let mut gain_edit = None;
+    let mut reshaped = false;
+    for action in &profile.document().actions {
+        let address = reviewed_address(action.channel(), action.parameter())
+            .ok_or("unreviewed O4 audition address")?;
+        let OutputField::Band { band, field } = address.field else {
+            return Err("O4 audition changes one active band only".into());
+        };
+        if band > bank.eq_count || slot.replace(band).is_some_and(|prior| prior != band) {
+            return Err("O4 audition changes one active band only".into());
+        }
+        if field == BandField::Gain {
+            gain_edit = Some(action.value());
+        } else {
+            reshaped |= bank.band(band).get(field) != action.value();
+        }
+    }
+    let original = bank.band(slot.ok_or("empty O4 audition")?).gain_code;
+    let proposed = gain_edit.unwrap_or(original);
+    if original > UNITY_GAIN_CODE
+        || proposed > UNITY_GAIN_CODE
+        || original.abs_diff(proposed) > 30
+        || (reshaped && original.min(proposed) < UNITY_GAIN_CODE - 30)
+    {
+        return Err("O4 audition exceeds the reversible 3 dB cut-only envelope".into());
+    }
+    Ok(())
+}
+
 pub fn diff(snapshot: &Path, profile: &Path) -> Result<(), Box<dyn Error>> {
     let baseline = SnapshotV1::from_json(&read_bounded(
         snapshot,
@@ -139,6 +190,7 @@ pub fn diff(snapshot: &Path, profile: &Path) -> Result<(), Box<dyn Error>> {
         MAX_CONTROL_DOCUMENT_BYTES,
         "desired control profile",
     )?)?;
+    check_audition(&baseline, &profile)?;
     let desired_actions = profile.actions().to_vec();
     let baseline_actions = baseline.inverse_actions_for(&desired_actions)?;
     let changed_actions = desired_actions
@@ -660,6 +712,53 @@ mod receipt_tests {
 
     const RESERVE_MUTED: &[u8] =
         include_bytes!("../../../fixtures/snapshots/SYNTHETIC-reserve-muted-snapshot.json");
+
+    #[test]
+    fn audition_binds_one_active_band_and_preserves_other_outputs() {
+        use dcx_core::peq_bank::{DesiredPeqBankProfileV2, DesiredProfile, PeqBankDocumentV2};
+
+        let raw = SnapshotV1::from_json(RESERVE_MUTED).unwrap();
+        let action = |parameter, value| DirectParameterAction::new(8, parameter, value).unwrap();
+        let base = raw
+            .project_direct_actions(&[
+                action(0x06, 1),
+                action(0x07, 2),
+                action(0x15, 150),
+                action(0x1a, 150),
+            ])
+            .unwrap();
+        let profile = |actions| {
+            DesiredProfile::V2(
+                DesiredPeqBankProfileV2::new(
+                    "o4-eq-audition".into(),
+                    base.digest().into(),
+                    PeqBankDocumentV2 {
+                        target_output: 4,
+                        parameter_channel: 8,
+                        actions,
+                    },
+                )
+                .unwrap(),
+            )
+        };
+        let desired = profile(vec![action(0x15, 125)]);
+        super::check_audition(&base, &desired).unwrap();
+        let edited = base.project_direct_actions(desired.actions()).unwrap();
+        let inverse = base.inverse_actions_for(desired.actions()).unwrap();
+        assert_eq!(
+            edited.project_direct_actions(&inverse).unwrap().digest(),
+            base.digest()
+        );
+        assert!(super::check_audition(&edited, &desired).is_err());
+        for rejected in [
+            vec![action(0x07, 1)],
+            vec![action(0x15, 119)],
+            vec![action(0x1f, 130)],
+            vec![action(0x15, 130), action(0x1a, 140)],
+        ] {
+            assert!(super::check_audition(&base, &profile(rejected)).is_err());
+        }
+    }
 
     /// A typed write: the O1 mute is a typed-write-lane address, and the
     /// fixture holds O5 and O6 muted.
