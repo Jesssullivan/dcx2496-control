@@ -27,11 +27,17 @@ struct MutationRecoveryLeaseV1: Codable, Equatable, Sendable {
     let desiredSnapshotDigest: String
     let applyPlanDigest: String
     let rollbackPlanDigest: String
+    let auditionProfile: DesiredProfileV2?
 
     init(configuration: HelperConfigurationV1, apply: ApplyRequest) throws {
         try configuration.require(.apply, target: apply.target)
         schemaVersion = Self.schemaVersion
         transactionID = apply.plan.diff.applyPlanDigest
+        if case let .v2(profile) = apply.plan.desired, profile.profileID == O4EqualizerBank.profileID {
+            auditionProfile = profile
+        } else {
+            auditionProfile = nil
+        }
         target = apply.target
         ttyPath = configuration.ttyPath
         enabledOperations = configuration.enabledOperations
@@ -58,6 +64,12 @@ struct MutationRecoveryLeaseV1: Codable, Equatable, Sendable {
         try BridgeDigest.validate(desiredSnapshotDigest)
         try BridgeDigest.validate(applyPlanDigest)
         try BridgeDigest.validate(rollbackPlanDigest)
+        if let auditionProfile {
+            try auditionProfile.validate()
+            guard auditionProfile.profileID == O4EqualizerBank.profileID, auditionProfile.revision == baselineDigest else {
+                throw MutationRecoveryLeaseError.invalidLease
+            }
+        }
         let configuration = try pinnedConfiguration()
         guard baseline.target == target,
               baseline.digest == baselineDigest,
@@ -90,9 +102,9 @@ struct MutationRecoveryLeaseV1: Codable, Equatable, Sendable {
     }
 }
 
-/// The one bounded terminal proof retained after exact baseline verification.
-/// It carries both the immutable admission baseline and the newly observed
-/// snapshot so a recreated AU can reconcile a response lost after completion.
+/// The latest terminal proof carries the admission baseline and either the
+/// verified rollback or the explicitly kept O4 image. It reconciles a lost
+/// response when the AU reopens.
 struct MutationRecoveryCompletionV1: Codable, Equatable, Sendable {
     static let schemaVersion = "dcx.mutation-recovery-completion/v1"
 
@@ -101,19 +113,23 @@ struct MutationRecoveryCompletionV1: Codable, Equatable, Sendable {
     let target: DCXTargetReference
     let configurationRevision: String
     let baseline: SnapshotV1
-    let verifiedBaseline: SnapshotV1
+    let verifiedBaseline: SnapshotV1?
+    let verifiedDesired: SnapshotV1?
+    let keptProfile: DesiredProfileV2?
     let baselineDigest: String
     let desiredSnapshotDigest: String
     let applyPlanDigest: String
     let rollbackPlanDigest: String
 
-    init(lease: MutationRecoveryLeaseV1, verifiedBaseline: SnapshotV1) throws {
+    init(lease: MutationRecoveryLeaseV1, verifiedBaseline: SnapshotV1?, verifiedDesired: SnapshotV1? = nil) throws {
         schemaVersion = Self.schemaVersion
         transactionID = lease.transactionID
         target = lease.target
         configurationRevision = lease.configurationRevision
         baseline = lease.baseline
         self.verifiedBaseline = verifiedBaseline
+        self.verifiedDesired = verifiedDesired
+        keptProfile = verifiedDesired == nil ? nil : lease.auditionProfile
         baselineDigest = lease.baselineDigest
         desiredSnapshotDigest = lease.desiredSnapshotDigest
         applyPlanDigest = lease.applyPlanDigest
@@ -129,18 +145,19 @@ struct MutationRecoveryCompletionV1: Codable, Equatable, Sendable {
         try target.validate()
         try BridgeDigest.validate(transactionID)
         try BridgeDigest.validate(configurationRevision)
-        try baseline.validate()
-        try verifiedBaseline.validate()
+        guard (try? status.validate()) != nil else { throw MutationRecoveryLeaseError.invalidLease }
         try BridgeDigest.validate(baselineDigest)
         try BridgeDigest.validate(desiredSnapshotDigest)
         try BridgeDigest.validate(applyPlanDigest)
         try BridgeDigest.validate(rollbackPlanDigest)
-        guard baseline.target == target,
-              verifiedBaseline.target == target,
-              baseline.digest == baselineDigest,
-              verifiedBaseline.digest == baselineDigest else {
+        guard baseline.digest == baselineDigest else {
             throw MutationRecoveryLeaseError.invalidLease
         }
+    }
+    var status: HelperRecoveryCompletionStatusV1 {
+        .init(transactionID: transactionID, target: target, baseline: baseline, verifiedBaseline: verifiedBaseline,
+              verifiedDesired: verifiedDesired, keptProfile: keptProfile, desiredSnapshotDigest: desiredSnapshotDigest,
+              rollbackPlanDigest: rollbackPlanDigest)
     }
 }
 
@@ -298,14 +315,16 @@ final class MutationRecoveryLeaseStore: @unchecked Sendable {
     /// and unlink.
     func complete(
         _ expected: MutationRecoveryLeaseV1,
-        verifiedBaseline: SnapshotV1
+        verifiedBaseline: SnapshotV1?,
+        verifiedDesired: SnapshotV1? = nil
     ) throws -> MutationRecoveryCompletionV1 {
         guard try load() == expected else {
             throw MutationRecoveryLeaseError.bindingMismatch
         }
         let completion = try MutationRecoveryCompletionV1(
             lease: expected,
-            verifiedBaseline: verifiedBaseline
+            verifiedBaseline: verifiedBaseline,
+            verifiedDesired: verifiedDesired
         )
         let data = try BridgeJSONCodec.encoder().encode(completion)
         guard data.count <= Self.maximumLeaseBytes else {
@@ -313,6 +332,21 @@ final class MutationRecoveryLeaseStore: @unchecked Sendable {
         }
         let temporary = try writeTemporary(data, prefix: ".mutation-recovery-completion")
         defer { try? fileManager.removeItem(at: temporary) }
+        if completion.keptProfile != nil {
+            // Preserve every Keep and its exact inverse independently of the
+            // latest terminal receipt. A repeated publication is idempotent.
+            let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+            let transaction = expected.transactionID.dropFirst("sha256/".count)
+            let archive = root.appendingPathComponent("kept-o4-\(transaction)-\(hash).json")
+            if Darwin.link(temporary.path, archive.path) != 0 {
+                guard errno == EEXIST,
+                      try load(MutationRecoveryCompletionV1.self, from: archive, validate: { try $0.validate() }) != nil,
+                      try Data(contentsOf: archive) == data else {
+                    throw MutationRecoveryLeaseError.bindingMismatch
+                }
+            }
+            try synchronizeRoot()
+        }
         guard Darwin.rename(temporary.path, completionURL.path) == 0 else {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }

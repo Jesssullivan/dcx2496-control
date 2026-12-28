@@ -33,7 +33,13 @@ public struct IdentitySearchRequest: Codable, Equatable, Sendable {
 
 public struct SnapshotCaptureRequest: Codable, Equatable, Sendable {
     public let target: DCXTargetReference
-    public init(target: DCXTargetReference) { self.target = target }
+    public let includeO4EQ: Bool?
+    public let includeOutputInspection: Bool?
+    public init(target: DCXTargetReference, includeO4EQ: Bool? = nil, includeOutputInspection: Bool? = nil) {
+        self.target = target
+        self.includeO4EQ = includeO4EQ
+        self.includeOutputInspection = includeOutputInspection
+    }
 }
 
 public struct DiffPreviewRequest: Codable, Equatable, Sendable {
@@ -62,7 +68,10 @@ public struct ReadbackRequest: Codable, Equatable, Sendable {
     public let transactionID: String
     public let expectedDesiredDigest: String
 
-    public init(target: DCXTargetReference, transactionID: String, expectedDesiredDigest: String) throws {
+    public let keepO4Audition: Bool?
+
+    public init(target: DCXTargetReference, transactionID: String, expectedDesiredDigest: String, keepO4Audition: Bool? = nil) throws {
+        self.keepO4Audition = keepO4Audition
         guard !transactionID.isEmpty, transactionID.utf8.count <= 128 else {
             throw BridgeValidationError.invalidApplyBinding
         }
@@ -86,6 +95,7 @@ public enum BridgeRequestBody: Equatable, Sendable {
     case helperStatus(HelperStatusRequest)
     case identitySearch(IdentitySearchRequest)
     case snapshotCapture(SnapshotCaptureRequest)
+    case eqPreview(OutputEQPreviewRequest)
     case diffPreview(DiffPreviewRequest)
     case apply(ApplyRequest)
     case readback(ReadbackRequest)
@@ -97,7 +107,7 @@ public enum BridgeRequestBody: Equatable, Sendable {
         case .helperStatus: .helperStatus
         case .identitySearch: .identitySearch
         case .snapshotCapture: .snapshotCapture
-        case .diffPreview: .diffPreview
+        case .diffPreview, .eqPreview: .diffPreview
         case .apply: .apply
         case .readback: .readback
         case .rollback: .rollback
@@ -113,6 +123,9 @@ public enum BridgeRequestBody: Equatable, Sendable {
             try value.target.validate()
         case let .snapshotCapture(value):
             try value.target.validate()
+        case let .eqPreview(value):
+            try value.target.validate()
+            try value.proposal.validate()
         case let .diffPreview(value):
             try value.target.validate()
             try value.baseline.validate()
@@ -143,6 +156,8 @@ public enum BridgeRequestBody: Equatable, Sendable {
         }
     }
 }
+
+private enum DiffKeys: String, CodingKey { case desired, proposal, diff, proposalDiff }
 
 public struct BridgeRequest: Codable, Equatable, Sendable {
     public let schemaVersion: String
@@ -184,7 +199,13 @@ public struct BridgeRequest: Codable, Equatable, Sendable {
         case .snapshotCapture:
             body = .snapshotCapture(try container.decode(SnapshotCaptureRequest.self, forKey: .payload))
         case .diffPreview:
-            body = .diffPreview(try container.decode(DiffPreviewRequest.self, forKey: .payload))
+            let keys = try container.nestedContainer(keyedBy: DiffKeys.self, forKey: .payload)
+            guard keys.contains(.proposal) != keys.contains(.desired) else { throw BridgeMessageError.invalidResponse }
+            if keys.contains(.proposal) {
+                body = .eqPreview(try container.decode(OutputEQPreviewRequest.self, forKey: .payload))
+            } else {
+                body = .diffPreview(try container.decode(DiffPreviewRequest.self, forKey: .payload))
+            }
         case .apply:
             body = .apply(try container.decode(ApplyRequest.self, forKey: .payload))
         case .readback:
@@ -206,6 +227,7 @@ public struct BridgeRequest: Codable, Equatable, Sendable {
         case let .helperStatus(payload): try container.encode(payload, forKey: .payload)
         case let .identitySearch(payload): try container.encode(payload, forKey: .payload)
         case let .snapshotCapture(payload): try container.encode(payload, forKey: .payload)
+        case let .eqPreview(payload): try container.encode(payload, forKey: .payload)
         case let .diffPreview(payload): try container.encode(payload, forKey: .payload)
         case let .apply(payload): try container.encode(payload, forKey: .payload)
         case let .readback(payload): try container.encode(payload, forKey: .payload)
@@ -299,7 +321,9 @@ public struct HelperRecoveryCompletionStatusV1: Codable, Equatable, Sendable {
     public let transactionID: String
     public let target: DCXTargetReference
     public let baseline: SnapshotV1
-    public let verifiedBaseline: SnapshotV1
+    public let verifiedBaseline: SnapshotV1?
+    public let verifiedDesired: SnapshotV1?
+    public let keptProfile: DesiredProfileV2?
     public let desiredSnapshotDigest: String
     public let rollbackPlanDigest: String
 
@@ -307,7 +331,9 @@ public struct HelperRecoveryCompletionStatusV1: Codable, Equatable, Sendable {
         transactionID: String,
         target: DCXTargetReference,
         baseline: SnapshotV1,
-        verifiedBaseline: SnapshotV1,
+        verifiedBaseline: SnapshotV1?,
+        verifiedDesired: SnapshotV1? = nil,
+        keptProfile: DesiredProfileV2? = nil,
         desiredSnapshotDigest: String,
         rollbackPlanDigest: String
     ) {
@@ -315,6 +341,8 @@ public struct HelperRecoveryCompletionStatusV1: Codable, Equatable, Sendable {
         self.target = target
         self.baseline = baseline
         self.verifiedBaseline = verifiedBaseline
+        self.verifiedDesired = verifiedDesired
+        self.keptProfile = keptProfile
         self.desiredSnapshotDigest = desiredSnapshotDigest
         self.rollbackPlanDigest = rollbackPlanDigest
     }
@@ -323,12 +351,21 @@ public struct HelperRecoveryCompletionStatusV1: Codable, Equatable, Sendable {
         try BridgeDigest.validate(transactionID)
         try target.validate()
         try baseline.validate()
-        try verifiedBaseline.validate()
+        try verifiedBaseline?.validate()
+        try verifiedDesired?.validate()
         try BridgeDigest.validate(desiredSnapshotDigest)
         try BridgeDigest.validate(rollbackPlanDigest)
-        guard baseline.target == target,
-              verifiedBaseline.target == target,
-              verifiedBaseline.digest == baseline.digest else {
+        guard baseline.target == target else { throw BridgeMessageError.invalidResponse }
+        switch (verifiedBaseline, verifiedDesired, keptProfile) {
+        case let (restored?, nil, nil):
+            guard restored.target == target, restored.digest == baseline.digest else { throw BridgeMessageError.invalidResponse }
+        case let (nil, kept?, profile?):
+            try profile.validate()
+            guard kept.target == target, kept.digest == desiredSnapshotDigest, kept.digest != baseline.digest,
+                  profile.profileID == O4EqualizerBank.profileID, profile.revision == baseline.digest else {
+                throw BridgeMessageError.invalidResponse
+            }
+        default:
             throw BridgeMessageError.invalidResponse
         }
     }
@@ -386,7 +423,11 @@ public struct IdentitySearchResponse: Codable, Equatable, Sendable {
 public struct SnapshotCaptureResponse: Codable, Equatable, Sendable {
     public let snapshot: SnapshotV1
     public let receipt: CommandReceiptV1
-    public init(snapshot: SnapshotV1, receipt: CommandReceiptV1) {
+    public let o4EQ: O4EqualizerBank?
+    public let outputInspection: OutputInspection?
+    public init(snapshot: SnapshotV1, receipt: CommandReceiptV1, o4EQ: O4EqualizerBank? = nil, outputInspection: OutputInspection? = nil) {
+        self.o4EQ = o4EQ
+        self.outputInspection = outputInspection
         self.snapshot = snapshot
         self.receipt = receipt
     }
@@ -477,6 +518,7 @@ public enum BridgeResponseBody: Equatable, Sendable {
     case helperStatus(HelperStatusResponse)
     case identitySearch(IdentitySearchResponse)
     case snapshotCapture(SnapshotCaptureResponse)
+    case eqPreview(OutputEQPreviewResponse)
     case diffPreview(DiffPreviewResponse)
     case apply(ApplyResponse)
     case readback(ReadbackResponse)
@@ -488,7 +530,7 @@ public enum BridgeResponseBody: Equatable, Sendable {
         case .helperStatus: .helperStatus
         case .identitySearch: .identitySearch
         case .snapshotCapture: .snapshotCapture
-        case .diffPreview: .diffPreview
+        case .diffPreview, .eqPreview: .diffPreview
         case .apply: .apply
         case .readback: .readback
         case .rollback: .rollback
@@ -528,6 +570,9 @@ public enum BridgeResponseBody: Equatable, Sendable {
         case let .snapshotCapture(value):
             try value.snapshot.validate()
             try Self.validateReceipt(value.receipt, operation: .snapshotCapture)
+        case let .eqPreview(value):
+            try value.proposalDiff.validate()
+            try Self.validateReceipt(value.receipt, operation: .diffPreview)
         case let .diffPreview(value):
             try value.diff.validate()
             try Self.validateReceipt(value.receipt, operation: .diffPreview)
@@ -676,7 +721,13 @@ public struct BridgeResponse: Codable, Equatable, Sendable {
                 throw BridgeMessageError.invalidResponse
             }
         case let (.snapshotCapture(sent), .snapshotCapture(received)):
-            guard received.snapshot.target == sent.target else { throw BridgeMessageError.invalidResponse }
+            guard received.snapshot.target == sent.target,
+                  (received.o4EQ != nil) == (sent.includeO4EQ == true),
+                  (received.outputInspection != nil) == (sent.includeOutputInspection == true) else { throw BridgeMessageError.invalidResponse }
+            try received.o4EQ?.validate(for: received.snapshot.digest)
+            try received.outputInspection?.validate(for: received.snapshot.digest)
+        case let (.eqPreview(sent), .eqPreview(received)):
+            guard received.proposalDiff.request == sent.proposal else { throw BridgeMessageError.invalidResponse }
         case let (.diffPreview(sent), .diffPreview(received)):
             guard received.diff.baselineSnapshotDigest == sent.baseline.digest,
                   (try? received.diff.validate(against: sent.desired)) != nil else {
@@ -742,7 +793,13 @@ public struct BridgeResponse: Codable, Equatable, Sendable {
         case .snapshotCapture:
             body = .snapshotCapture(try container.decode(SnapshotCaptureResponse.self, forKey: .payload))
         case .diffPreview:
-            body = .diffPreview(try container.decode(DiffPreviewResponse.self, forKey: .payload))
+            let keys = try container.nestedContainer(keyedBy: DiffKeys.self, forKey: .payload)
+            guard keys.contains(.proposalDiff) != keys.contains(.diff) else { throw BridgeMessageError.invalidResponse }
+            if keys.contains(.proposalDiff) {
+                body = .eqPreview(try container.decode(OutputEQPreviewResponse.self, forKey: .payload))
+            } else {
+                body = .diffPreview(try container.decode(DiffPreviewResponse.self, forKey: .payload))
+            }
         case .apply:
             body = .apply(try container.decode(ApplyResponse.self, forKey: .payload))
         case .readback:
@@ -766,6 +823,7 @@ public struct BridgeResponse: Codable, Equatable, Sendable {
         case let .helperStatus(payload): try container.encode(payload, forKey: .payload)
         case let .identitySearch(payload): try container.encode(payload, forKey: .payload)
         case let .snapshotCapture(payload): try container.encode(payload, forKey: .payload)
+        case let .eqPreview(payload): try container.encode(payload, forKey: .payload)
         case let .diffPreview(payload): try container.encode(payload, forKey: .payload)
         case let .apply(payload): try container.encode(payload, forKey: .payload)
         case let .readback(payload): try container.encode(payload, forKey: .payload)

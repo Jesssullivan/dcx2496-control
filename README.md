@@ -253,6 +253,32 @@ dcxctl write plan --snapshot snapshot.json --plan changes.json > tx.json
 dcxctl write verify --plan apply-plan.json --readback readback.json
 ```
 
+### Channel controls
+
+Run `dcxctl profile capabilities` to list the reviewed controls on every DCX
+input and output. Add `--lane O4` for the shared vocal bus or `--lane C` for
+its input. The AU **Channel controls** menu reads the same catalog offline.
+The output lists crossover links with the evidence for each direction.
+A capability describes the protocol layout. Use a captured snapshot to
+inspect the current state and review a plan before changing it.
+
+In the AU, **Inspect channel EQ** takes one snapshot. Switch outputs within
+the view to inspect the same capture. The curve sums enabled bell and shelf
+filters. A bypassed bank shows a flat line. Invalid bank codes suppress the
+curve on that output. Crossover, delay and limiter settings appear below it.
+Agents can read the same snapshot projection with
+`dcxctl write show --eq-curves --snapshot snapshot.json`.
+
+Select a band in **Inspect channel EQ** to propose frequency, gain, Q and
+shelf changes. **Activate band** can enable the bank or include its next free
+slot. **Preview proposal** compares the captured and proposed curves.
+**Copy proposal** exports the exact snapshot-bound request. To reproduce the
+diff, run `dcxctl write eq-preview --snapshot snapshot.json --proposal proposal.json`.
+An admitted plan includes the ordinary typed write document. Reserved outputs
+and policy refusals carry a curve and the reason the planner withheld a plan.
+For a qualified O4 proposal, **Open O4 audition** rechecks the captured digest
+and opens the bounded O4 editor with the proposed values.
+
 ### Output profile chains
 
 `dcxctl profile plan` takes a Legalab `DcxOutputProfileV1`

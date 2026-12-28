@@ -5,6 +5,20 @@ import Foundation
 import XCTest
 
 final class MutationRecoveryCoordinatorTests: XCTestCase {
+    func testKeepRefusesEarlierTransactionsBeforeExecutingAChild() throws {
+        let fixture = try MutationRecoveryFixture(persistPlans: false)
+        defer { fixture.remove() }
+        try fixture.admitLease()
+        let backend = RecoveryFixtureBackend()
+        let coordinator = fixture.coordinator(backend)
+        let request = try BridgeRequest(body: .readback(.init(target: fixture.lease.target,
+            transactionID: fixture.lease.transactionID, expectedDesiredDigest: fixture.lease.desiredSnapshotDigest,
+            keepO4Audition: true)))
+        XCTAssertNotNil(coordinator.handle(request).error)
+        XCTAssertTrue(backend.invocations.isEmpty)
+        XCTAssertEqual(try fixture.store.load(), fixture.lease)
+    }
+
     func testMissingImmutablePlansRejectApplyBeforeAdmissionOrExecution() throws {
         let fixture = try MutationRecoveryFixture(persistPlans: false)
         defer { fixture.remove() }
@@ -120,7 +134,7 @@ final class MutationRecoveryCoordinatorTests: XCTestCase {
         let again = fixture.coordinator(RecoveryFixtureBackend(), configuration: .success(changed))
         let status = try fixture.status(again)
         XCTAssertNil(status.recovery)
-        XCTAssertEqual(status.completion?.verifiedBaseline.digest, fixture.baseline.snapshotDigest)
+        XCTAssertEqual(status.completion?.verifiedBaseline?.digest, fixture.baseline.snapshotDigest)
         XCTAssertEqual(status.target, changed.target)
     }
 
@@ -195,7 +209,7 @@ final class MutationRecoveryCoordinatorTests: XCTestCase {
         XCTAssertNil(try fixture.store.load())
         let completion = try XCTUnwrap(fixture.store.loadCompletion())
         XCTAssertEqual(completion.baseline, fixture.lease.baseline)
-        XCTAssertEqual(completion.verifiedBaseline.digest, fixture.lease.baselineDigest)
+        XCTAssertEqual(completion.verifiedBaseline?.digest, fixture.lease.baselineDigest)
         XCTAssertNil(try fixture.status(coordinator).recovery)
     }
 

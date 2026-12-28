@@ -65,12 +65,27 @@ fn load_apply_plan(path: &Path) -> Result<ApplyPlanV1, Box<dyn Error>> {
     )?)?)
 }
 
-pub fn show(snapshot: &Path) -> Result<(), Box<dyn Error>> {
+pub fn eq_preview(snapshot: &Path, proposal: &Path) -> Result<(), Box<dyn Error>> {
     let snapshot = load_snapshot(snapshot, "control snapshot")?;
-    println!(
-        "{}",
-        serde_json::to_string_pretty(&decode_typed_state(&snapshot)?)?
-    );
+    let request = serde_json::from_slice(&read_bounded(proposal, 4096, "EQ proposal")?)?;
+    let response = dcx_core::eq_proposal::preview(&snapshot, request)?;
+    println!("{}", serde_json::to_string_pretty(&response)?);
+    Ok(())
+}
+
+pub fn show(snapshot: &Path, eq_curves: bool) -> Result<(), Box<dyn Error>> {
+    let snapshot = load_snapshot(snapshot, "control snapshot")?;
+    if eq_curves {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&dcx_core::typed_write::inspect_outputs(&snapshot)?)?
+        );
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&decode_typed_state(&snapshot)?)?
+        );
+    }
     Ok(())
 }
 

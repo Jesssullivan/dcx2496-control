@@ -131,8 +131,18 @@ impl WritePolicyArgs {
 
 #[derive(Debug, Subcommand)]
 enum WriteCommand {
+    /// Model one captured output band and report the ordinary typed planner's diff without hardware.
+    EqPreview {
+        #[arg(long)]
+        snapshot: PathBuf,
+        #[arg(long)]
+        proposal: PathBuf,
+    },
     /// Decode every reviewed typed field of a saved snapshot (read-only).
     Show {
+        /// Include the estimated PEQ curve for each captured output.
+        #[arg(long)]
+        eq_curves: bool,
         /// Complete raw `SnapshotV1` produced by `control snapshot`.
         #[arg(long)]
         snapshot: PathBuf,
@@ -466,6 +476,12 @@ impl ChainPolicyFlags {
 
 #[derive(Debug, Subcommand)]
 enum ProfileCommand {
+    /// List reviewed controls by DCX input or shared output bus. Offline.
+    Capabilities {
+        /// Filter to Setup, A, B, C, SUM or O1 through O6.
+        #[arg(long)]
+        lane: Option<String>,
+    },
     /// Full bulk read for an independently approved exact target. No parameter writes.
     #[cfg(all(feature = "live-control", target_os = "macos"))]
     RoomRefresh {
@@ -703,7 +719,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 fn write(command: WriteCommand) -> Result<(), Box<dyn Error>> {
     match command {
-        WriteCommand::Show { snapshot } => write_cli::show(&snapshot),
+        WriteCommand::EqPreview { snapshot, proposal } => {
+            write_cli::eq_preview(&snapshot, &proposal)
+        }
+        WriteCommand::Show {
+            snapshot,
+            eq_curves,
+        } => write_cli::show(&snapshot, eq_curves),
         WriteCommand::Plan {
             snapshot,
             plan,
@@ -953,6 +975,18 @@ fn query(command: QueryCommand) -> Result<(), Box<dyn Error>> {
 
 fn profile(command: ProfileCommand) -> Result<(), Box<dyn Error>> {
     match command {
+        ProfileCommand::Capabilities { lane } => {
+            let mut catalog = dcx_core::channel_capabilities::catalog();
+            if let Some(lane) = lane {
+                catalog
+                    .channels
+                    .retain(|channel| channel.lane.eq_ignore_ascii_case(&lane));
+                if catalog.channels.is_empty() {
+                    return Err(format!("unknown DCX lane {lane}").into());
+                }
+            }
+            println!("{}", serde_json::to_string_pretty(&catalog)?);
+        }
         #[cfg(all(feature = "live-control", target_os = "macos"))]
         ProfileCommand::RoomRefresh {
             expectation,

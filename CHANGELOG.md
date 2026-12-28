@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Helper build 18, version 0.1.17, previews an output EQ proposal against a
+  saved snapshot. The AU and CLI share the typed planner (TIN-5385).
+- Helper build 17, version 0.1.16, displays the captured DCX output banks and
+  their predicted EQ curves. Crossover, delay and limiter values accompany
+  each reviewed output (TIN-5385).
+- Helper build 16, version 0.1.15, adds the O4 vocal EQ editor to the Logic AU.
+  It stages one bell or shelf against a fresh capture and retains the original
+  rollback when the operator keeps a verified edit (TIN-5385).
 - Let a cut lift toward 0 dB, flat, in one apply, and let an output gain
   rise to +3 dB (TIN-5385). Jess chose "Also allow +3 dB O4 gain" on
   November 29 so the practice-room O4 vocal cuts could come off. The
